@@ -31,12 +31,44 @@ They expect the **full install layout** the author uses (engine, a roster, gener
 |---|---|---|
 | `finisher_check.py --n 14` (`--team 2 --n 8` for 2v2) | Every logged super of 1 bar or more starts only when the enemy is under its `need`% of life, or the fighter itself is under about 34%, or a canon partner opened it (a super started with the brain's own gate open after a heal swing is counted as "tail") | 0 violations |
 | `stall_ab.py --n 20 --seed 11 --modes on` | Share of 1-round, infinite-time matches (like Watch mode) that hit the stall breaker | 10% or less; compare with `--modes off` to see whether the brain causes a stall |
-| `ladder.py --matches 60 --jobs 5` | Plays matches across power tiers; reports how often the higher tier wins a round by tier gap, and each tier's mean Elo | Win rate rises with the tier gap |
+| `ladder.py --matches 60 --jobs 2 --out <file>` | Plays matches across power tiers; reports how often the higher tier wins a round by tier gap, and each tier's mean Elo. Resumable: a rerun with the same seed and sizes plays only the matches missing from `<file>.done`; a failed match is retried once, and one that fails twice is listed and makes the run exit 1 | Win rate rises with the tier gap |
 | `ab_test.py` | Brain against each character's own AI in mirror matches, sides alternating | Reports the brain's win rate (not re-run for 0.9.0-beta.1) |
 | `health_scan.py`, `crash_scan.py`, `color_scan.py`, `pal_scan.py`, `pal_judge.py` | Roster health: characters that crash at load, draw as silhouettes or have junk palette slots | Reports only |
 
 Keep the brain files unchanged while a suite runs: the checks are only meaningful for one exact build. To debug a stalling pair, run it with
 `run_match.py --trace 60 --box x --log woo/logs/dbg.log` and then again with `--woo off`.
+
+## Results for 0.10.0-beta.1 (2026-12-04)
+
+996-character install, Windows 11, headless at 4x speed. Both ladders use `--seed 3 --per-tier 8 --matches 60`, so they play the same
+60 pairings: the first on the unchanged 0.9.0-beta.2 brain, the second after the tier table was narrowed and morale, team resonance and
+the record between fighters were added.
+
+| Higher tier wins a round | 0.9.0-beta.2 (125 rounds) | 0.10.0-beta.1 (124 rounds) |
+|---|---|---|
+| tier gap 1 | 22 of 37 (59%) | 18 of 36 (50%) |
+| tier gap 2 | 22 of 24 (92%) | 22 of 25 (88%) |
+| tier gap 3 | 18 of 18 | 18 of 18 |
+| tier gap 4 | 8 of 8 | 8 of 8 |
+| tier gap 5 | 2 of 2 | 2 of 2 |
+
+Read it carefully: with 24 to 37 rounds per row the two columns are within sampling noise of each other, and the fighters' own AI and
+the engine are not seeded. What the table does show is that a gap of three tiers or more is decided by reaction, skill and AI level,
+not by the attack and defence multipliers; narrowing those (0.80-1.30 / 0.85-1.25 to 0.86-1.20 / 0.90-1.15) did not open those fights
+up. A per-character handicap needs a ladder of 300 matches or more and is not in this release.
+
+| Check | Result |
+|---|---|
+| Error recovery (`run_match.py --module tests/fixtures/brain_fault.lua --expect-recovery`, 2 rounds) | one injected error in round 1; round 1 result still written; `brain back on (round 2)`; match exit 0 |
+| Team resonance, 2v2 Naruto + Sasuke against Luffy + Zoro | all four fighters logged `+3% PARTNERS` |
+| Morale, second ladder | 149 of 248 fighter-rounds crossed the FIRED UP or RATTLED line |
+| Log write cost (2,000 lines, gopher-lua) | open-append-close per line: 123-359 microseconds a line, worst single line 2-410 ms; one open handle: about 4 microseconds, worst 0.6 ms |
+
+Not explained: some fight ticks still take 11-135 ms on a loaded machine with the log fix in. The ladders ran several engines at
+once, so their tick times are not a fair before and after; only the log micro-benchmark is.
+
+`run_match.py --seed N` seeds the brain's random choices, `--keep-rivalry` keeps the sandbox record between runs (it is deleted
+before each run otherwise, so one test never colours the next), and `--expect-recovery` is the pass condition of the fault fixture.
 
 ## Results for 0.9.0-beta.1 (2026-10-22)
 

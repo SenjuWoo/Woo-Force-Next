@@ -33,7 +33,8 @@ other, canon partners team up, and nothing looks broken.
 
 ## What you get
 
-- **Six power tiers** set how fast a fighter reacts, how well it decides, its AI level and its attack and defence multipliers.
+- **Six power tiers** set how fast a fighter reacts, how well it decides, its AI level and its attack and defence multipliers
+  (0.86-1.20 and 0.90-1.15: lore order holds, the gap is narrower than in 0.9).
 - **Eight personas** (effortless, tactician, zoner, rushdown, warrior, berserker, trickster, brawler) decide spacing, aggression, guarding,
   jumping, projectile and meter habits.
 - **Three modes per fighter.** *Overmind* (the default) keeps the character's own AI and adds a decision layer on top; *pilot* drives
@@ -41,8 +42,14 @@ other, canon partners team up, and nothing looks broken.
 - **Finisher discipline.** Supers wait until the enemy is hurt, the bigger the move the longer it waits. A super that starts too early is
   cancelled, and the brain learns per-character ceilings.
 - **Comebacks.** A *second wind* buffs the underdog after a lost round; *fighting spirit* gives a one-time swing at 25% life.
-- **Familiarity and learning.** Strangers scout each other's moves; fighters adapt between rounds.
-- **Team play.** Canon partners relay combos, rescue each other and open supers together.
+- **Morale.** Every fighter has a state of mind that moves with the fight: landing hits and knock-outs fire it up, taking damage and
+  losing a teammate rattle it. A berserker is fed by pain, the proud shrug a setback off, the loyal take a fallen partner hard. It
+  changes how they play (reaction, aggression, guarding), never how hard they hit.
+- **Familiarity, learning and a record.** Strangers scout each other's moves; fighters adapt between rounds; and the game remembers
+  who beat whom, so old opponents know each other, talk about it and hold grudges.
+- **Team play and resonance.** Canon partners relay combos, rescue each other and open supers together. A team that belongs together
+  (canon partners, one faction, one series) gets up to 8% attack and defence, and says so.
+- **One error costs one round.** If the brain hits a bug it hands the fighters back to their own AI and comes back next round.
 - **Watch-mode stall breaker.** A round that stops making progress ends as a time over after 2 minutes.
 - **Live controls.** `F7` cycles the brain overlay, `F8` switches the brain on and off, `-woo off` starts a match without it.
 
