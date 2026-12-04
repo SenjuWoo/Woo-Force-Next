@@ -66,7 +66,7 @@ up. A per-character handicap needs a ladder of 300 matches or more and is not in
 |---|---|
 | Error recovery (`run_match.py --module tests/fixtures/brain_fault.lua --expect-recovery`, 2 rounds) | one injected error in round 1; round 1 result still written; `brain back on (round 2)`; match exit 0 |
 | Team resonance, 2v2 Naruto + Sasuke against Luffy + Zoro | all four fighters logged `+3% PARTNERS` |
-| Morale, second ladder | 149 of 248 fighter-rounds crossed the FIRED UP or RATTLED line |
+| Morale, second ladder | 151 of 248 fighter-rounds went past the FIRED UP or RATTLED line (morale beyond 0.6 either way in the round's logged range) |
 | Log write cost (2,000 lines, gopher-lua) | open-append-close per line: 123-359 microseconds a line, worst single line 2-410 ms; one open handle: about 4 microseconds, worst 0.6 ms |
 
 Not explained: some fight ticks still take 11-135 ms on a loaded machine with the log fix in. The ladders ran several engines at

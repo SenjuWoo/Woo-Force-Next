@@ -4,11 +4,12 @@ local f = assert(io.open('external/mods/woo_brain.lua', 'r'))
 local source = f:read('*a')
 f:close()
 local selected, outcomes, messages, maps = 1, {}, {}, {}
+local hooks = {}
 local sink = {write = function(_, line) messages[#messages + 1] = line end, close = function() end}
 local env = setmetatable({
 	getCommandLineValue = function() return nil end,
 	io = {open = function(_, mode) if mode == 'a' then return sink end end},
-	hook = {add = function() end}, addHotkey = function() end,
+	hook = {add = function(_, name, fn) hooks[name] = fn end}, addHotkey = function() end,
 	player = function(pn) selected = pn return outcomes[pn] ~= nil end,
 	win = function() return outcomes[selected] == 'win' end,
 	lose = function() return outcomes[selected] == 'loss' end,
@@ -164,6 +165,40 @@ assert(count == 1, 'next round must also wait for the settled result')
 state = 4
 step()
 assert(count == 2, 'each completed round must be summarized once')
+
+-- The error count is per match: two recovered errors in one match must not make the first error of the
+-- next match the third (which keeps the brain off for that whole match).
+do
+	local st = {mn = 1, rn = 1, fault = false} -- one table: the stubs below read it on every call
+	local realGameTime = env.gameTime
+	env.paused = function() return false end
+	env.matchNo = function() return st.mn end
+	env.roundNo = function() return st.rn end
+	env.roundState = function() return 2 end
+	env.gameTime = function() if st.fault then error('injected') end return 0 end
+	outcomes = {'win', 'loss'}
+	W.director, W.stoodDown, W.err, W.errN, W.errMatch, W.errRound = nil, false, nil, 0, nil, nil
+	local tick = assert(hooks.woo_brain, 'the brain must register its loop hook')
+	st.fault = true
+	tick() -- match 1 round 1: error 1
+	assert(W.err and W.errN == 1, 'first error must be counted')
+	st.rn = 2
+	tick() -- next round: the brain comes back
+	assert(W.err == nil, 'the brain must come back in the next round')
+	tick() -- match 1 round 2: error 2
+	assert(W.errN == 2, 'second error of the match must be counted')
+	st.rn = 3
+	tick()
+	assert(W.err == nil, 'the brain must come back after the second error')
+	st.mn, st.rn = 2, 1
+	tick() -- match 2 round 1: this is error 1 of a new match
+	assert(W.errN == 1, 'the error count must start over in a new match, got ' .. tostring(W.errN))
+	st.rn = 2
+	tick()
+	assert(W.err == nil, 'one error in a new match must cost one round, not the match')
+	env.gameTime = realGameTime
+	W.err, W.errN, W.errMatch, W.errRound = nil, 0, nil, nil
+end
 print('brain outcome/adaptation/second-wind regressions passed')
 -- A direct engine module run must finish without entering the menu loop.
 if getCommandLineValue then os.exit(0) end

@@ -308,7 +308,7 @@ director phase explains them; the cause is not identified. A fail-open error is 
 - Scenes run one at a time (no simultaneous left/right exchanges).
 - The one-press 6v6 picks its second team close in tier to the first and never fields a fighter against
   its own lore group; a pool too small for that falls back to the series.
-- Round length depends on the matchup. Measured at 60 fps: 1v1 15-43 s (the 15 s one is a tier-4 fighter
+- Round length depends on the matchup. Measured at 60 fps: 1v1 15-46 s (the 15 s one is a tier-4 fighter
   against a weak explicit test kit), 2v2 60 s, 4v4 83-84 s, 6v6 105-143 s (Team 7 and friends against the Akatsuki)
   and 141-176 s (a lore 6v6 from the menu), but a 6v6 with a whole tier between the sides ends in 65-90 s,
   because a tier gap compounds over six fighters.

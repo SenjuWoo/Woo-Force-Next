@@ -2320,8 +2320,10 @@ hook.add('loop', 'woo_brain', function()
 	if W.fightStart and dt > (W.profMaxF or 0) then W.profMaxF, W.profMaxAt = dt, gameTime() - W.fightStart end -- fight ticks only
 	W.profT, W.profN, W.profMax = (W.profT or 0) + dt, (W.profN or 0) + 1, math.max(W.profMax or 0, dt)
 	if not ok then
+		local mn = matchNo()
+		if mn ~= W.errMatch then W.errN = 0 end -- the count is per match (a recovered error does not carry over)
 		W.err, W.errN = tostring(e), (W.errN or 0) + 1
-		W.errRound, W.errMatch = roundNo(), matchNo()
+		W.errRound, W.errMatch = roundNo(), mn
 		log(string.format('ERROR %d (brain off %s; fighters handed back to their own AI): %s', W.errN,
 			W.errN < 3 and 'until the next round' or 'until the next match', W.err))
 		pcall(standDown)

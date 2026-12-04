@@ -90,7 +90,8 @@ One Punch Man, Saint Seiya, Fairy Tail, My Hero Academia and more; the list with
 
 ### Already have an Ikemen GO install?
 
-You can add just the brain to it: `Woo-Force-Next-Brain-0.9.0-beta.1.zip` from the release, or the files in this repository. Manual, Windows,
+You can add just the brain to it: `Woo-Force-Next-Brain-0.9.0-beta.1.zip` from the beta.1 release, then the 0.10.0-beta.1 upgrade ZIP over it
+(the brain kit alone is the 0.9 brain, without Clash Watch), or the files in this repository. Manual, Windows,
 and untested outside the author's setup: [docs/INSTALL.md](docs/INSTALL.md).
 
 The brain writes `woo/logs/brain.log` (version at start, one summary per round, every cancelled or held super, and any error).

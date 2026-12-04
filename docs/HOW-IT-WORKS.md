@@ -94,7 +94,12 @@ the brain resumes with the fighters it already knows.
 
 A Lua error inside the brain costs one round, not the session. The brain logs `ERROR <n> (brain off until the next round ...)`, hands
 every fighter back to its own AI with its banked power, keeps writing the round result, and switches itself on again when the next round
-starts (`brain back on (round N)`). Three errors in one match keep it off until the next match.
+starts (`brain back on (round N)`). Three errors in one match keep it off until the next match; the count starts over with each match.
+
+For anyone editing the Lua: in the engine's Lua (gopher-lua 1.1) an error caught by `pcall` detaches every local that a closure has
+captured in the functions still running on that thread, so after it the function and its closure no longer see each other's writes to that
+local (stock Lua 5.1 keeps them shared). State that must survive a caught error lives in tables, and the `pcall`s that run during a fight
+are guarded so they only fail on a real fault. `tests/test_brain.lua` and `tests/test_clash.lua` run under both Luas.
 
 ## Watch-mode stall breaker
 

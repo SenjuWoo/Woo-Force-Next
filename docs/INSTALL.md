@@ -25,7 +25,8 @@ The upgrade is not a standalone game or a complete first-time brain kit for anot
 ## Historical brain-kit ZIP
 
 `Woo-Force-Next-Brain-0.9.0-beta.1.zip` has the same layout as the install: extract it into your Ikemen GO folder and merge the folders, which does steps 2, 3 and 5 below
-for you (it carries only the two tools step 6 needs). You still have to do steps 1, 4 and 6, and optionally 7.
+for you (it carries only the two tools step 6 needs). It is the 0.9.0-beta.1 brain: extract the current upgrade ZIP over it afterwards to get
+the current brain, the bridge and Clash Watch. You still have to do steps 1, 4 and 6, and optionally 7.
 
 ## Steps
 

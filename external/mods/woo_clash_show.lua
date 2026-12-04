@@ -295,9 +295,12 @@ local function drawHud()
 					V.text(key .. 'dt', 15, tostring(P.speed), X(18), y + 16, V.COL.dark, 255, 1, 0)
 				end
 				local ncol = down and V.COL.grey or V.COL.white
-				V.text(key .. 'ns', 16, P.name, X(36) + 2, y + 18, V.COL.dark, down and 90 or 200, 1, al)
-				V.text(key .. 'n', 16, P.name, X(36), y + 16, ncol, down and 140 or 245, 1, al)
-				if down then box(key .. 'x', 34, y + 10, 34 + min(H.nameW - 4, 9 * #P.name), y + 12, V.COL.crimson, 220) end
+				-- a name longer than the column would run into the life bar: cut it at the column width
+				local nm, fit = P.name, math.floor((H.nameW - 6) / 9)
+				if #nm > fit then nm = (nm:sub(1, fit - 1):gsub('%s+$', '')) .. '.' end
+				V.text(key .. 'ns', 16, nm, X(36) + 2, y + 18, V.COL.dark, down and 90 or 200, 1, al)
+				V.text(key .. 'n', 16, nm, X(36), y + 16, ncol, down and 140 or 245, 1, al)
+				if down then box(key .. 'x', 34, y + 10, 34 + min(H.nameW - 4, 9 * #nm), y + 12, V.COL.crimson, 220) end
 				-- life bar
 				local b0, bw = 36 + H.nameW, H.barW
 				box(key .. 'bb', b0 - 1, y + 5, b0 + bw + 1, y + 15, {0, 0, 0}, 220)
