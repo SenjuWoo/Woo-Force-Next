@@ -25,6 +25,9 @@
 !/external/mods
 /external/mods/*
 !/external/mods/woo_brain.lua
+!/external/mods/woo_clash.lua
+!/external/mods/woo_clash_rules.lua
+!/external/mods/woo_clash_show.lua
 
 /woo/*
 !/woo/duos.txt

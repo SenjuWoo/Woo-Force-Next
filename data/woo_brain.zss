@@ -51,7 +51,7 @@ ignoreHitPause if !isHelper && roundState = 2 && map(_woo_clutch) = 1 && map(_wo
 # custom state goes back to its own fall state. One combo can no longer decide a round. Hit counts are
 # not used: low-damage multi-hits and HitAdd make 300+ "hits" that took a third of a life bar (Sanemi Oni
 # vs Reggie, 2026-10-10).
-ignoreHitPause if !isHelper && roundState = 2 {
+ignoreHitPause if !isHelper && roundState = 2 && !map(_wc_on) {
 	if moveType = H {
 		map(_woo_ht) := map(_woo_ht) + 1;
 		if receivedHits > map(_woo_maxhits) { map(_woo_maxhits) := receivedHits; }
@@ -66,4 +66,100 @@ ignoreHitPause if !isHelper && roundState = 2 {
 	}
 	# untouchable until back on its feet, then 2 s more
 	if map(_woo_broke) { notHitBy{value: SCA; time: 120} }
+}
+
+# Clash director bridge (external/mods/woo_clash.lua, Clash Watch mode). Lua has no position, facing,
+# invulnerability, camera or effect setters, so the director writes these maps and this block applies them.
+# Nothing here runs unless the director switched the fighter on (map(_wc_on)); the combo breaker above stands
+# down then, because the director is the damage authority in that mode. One-shot maps are cleared here.
+#   map(_wc_mv)   one-shot step along the facing direction, in the fighter's own units
+#   map(_wc_vx)   velocity along the facing direction while non-zero (the dash into a clash)
+#   map(_wc_turn) one-shot turn around
+#   map(_wc_inv)  1 = no engine hit can touch this fighter this tick (a clash exchange is not a real hit)
+#   map(_wc_noko) 1 = the engine may not KO this fighter (the director decides when a fighter falls)
+#   map(_wc_kill) one-shot: knock this fighter out now
+#   map(_wc_ai)   one-shot: afterimage trail for N ticks          map(_wc_dim) 1 = darkened (out of focus)
+#   map(_wc_fl)   one-shot: white impact flash for N ticks        map(_wc_tint) 1..3 = coin-colour glow
+#   map(_wc_spk)  one-shot: fightfx anim + 1 at (_wc_spx, _wc_spy) from this fighter, scale _wc_sps
+#   map(_wc_team) 1/2 = put this fighter on that side (players 9-12 load neutral and on standby)
+#   map(_wc_home) 1 = glide to x = map(_wc_hx) (own units, stage centre 0) at map(_wc_hv) per tick, then stop
+#   map(_wc_back) 1 = back rank of the formation: drawn behind the front rank
+# The conductor (map(_wc_cond), one fighter) owns the screen-wide effects:
+#   map(_wc_tf)   1 = round timer frozen     map(_wc_zs) zoom scale (0 = off) at (_wc_zx, _wc_zy)
+#   map(_wc_bg)   background brightness multiplier (0 = off)
+#   map(_wc_shk)  one-shot: screen shake for N ticks, amplitude _wc_sha
+#   map(_wc_hs)   one-shot: impact freeze (hit-stop) for N ticks
+ignoreHitPause if !isHelper && map(_wc_on) {
+	if map(_wc_mv) != 0 {
+		posAdd{x: map(_wc_mv)}
+		map(_wc_mv) := 0;
+	}
+	# fighters 5 and 6 of a side ride the stage's attached slots (players 9-12), which load neutral:
+	# the director puts them on their side so hits, targets and KO counting treat them as fighters
+	if map(_wc_team) > 0 {
+		if teamSide != map(_wc_team) { modifyPlayer{teamside: map(_wc_team)} }
+		if standby { tagIn{} }
+	}
+	if map(_wc_home) {
+		if abs(pos x - map(_wc_hx)) <= map(_wc_hv) {
+			posSet{x: map(_wc_hx)}
+			velSet{x: 0}
+			map(_wc_home) := 0;
+		} else {
+			if pos x < map(_wc_hx) { posAdd{x: map(_wc_hv) * facing} } else { posAdd{x: 0 - map(_wc_hv) * facing} }
+		}
+	}
+	if map(_wc_back) { sprPriority{value: -2} }
+	if map(_wc_turn) {
+		turn{}
+		map(_wc_turn) := 0;
+	}
+	if map(_wc_vx) != 0 { velSet{x: map(_wc_vx)} }
+	if map(_wc_inv) { notHitBy{value: SCA; time: 1} }
+	if map(_wc_noko) { assertSpecial{flag: noKO} }
+	# The director's ledger says this fighter is beaten: a real KO (Lua's setLife(0) leaves it standing).
+	if map(_wc_kill) && alive {
+		map(_wc_kill) := 0;
+		lifeAdd{value: -life; kill: 1; absolute: 1}
+		if moveType != H { selfState{value: 5050} }
+	}
+	if map(_wc_ai) > 0 {
+		afterImage{time: map(_wc_ai); length: 12; timegap: 2; framegap: 3; trans: add; paladd: 40, 40, 90; palmul: 0.65, 0.65, 0.85}
+		map(_wc_ai) := 0;
+	}
+	if map(_wc_dim) { palFx{time: 2; mul: 110, 110, 135} }
+	if map(_wc_tint) = 1 { palFx{time: 2; add: 60, 45, 0; sinadd: 40, 30, 0, 24} }
+	if map(_wc_tint) = 2 { palFx{time: 2; add: 0, 30, 70; sinadd: 0, 20, 50, 24} }
+	if map(_wc_tint) = 3 { palFx{time: 2; add: 70, 0, 0; sinadd: 50, 0, 0, 16} }
+	if map(_wc_fl) > 0 {
+		palFx{time: map(_wc_fl); add: 230, 230, 230; mul: 256, 256, 256}
+		map(_wc_fl) := 0;
+	}
+	if map(_wc_spk) > 0 {
+		explod{
+			anim: F(floor(map(_wc_spk)) - 1);
+			postype: p1;
+			pos: map(_wc_spx), map(_wc_spy);
+			scale: map(_wc_sps), map(_wc_sps);
+			sprpriority: 9;
+			ownpal: 1;
+			pausemovetime: 255;
+			supermovetime: 255;
+			ignorehitpause: 1;
+		}
+		map(_wc_spk) := 0;
+	}
+	if map(_wc_cond) {
+		if map(_wc_tf) { assertSpecial{flag: timerFreeze} }
+		if map(_wc_zs) > 0 { zoom{pos: map(_wc_zx), map(_wc_zy); scale: map(_wc_zs); lag: 0.18; time: 2} }
+		if map(_wc_bg) > 0 { bgPalFx{time: 2; mul: map(_wc_bg), map(_wc_bg), map(_wc_bg) + 24} }
+		if map(_wc_shk) > 0 {
+			envShake{time: map(_wc_shk); ampl: map(_wc_sha); freq: 55}
+			map(_wc_shk) := 0;
+		}
+		if map(_wc_hs) > 0 {
+			pause{time: map(_wc_hs); movetime: 0}
+			map(_wc_hs) := 0;
+		}
+	}
 }

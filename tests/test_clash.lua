@@ -1,0 +1,311 @@
+-- Clash Watch rules core: unit tests and a headless balance check.
+-- Run from the repository root with Lua 5.1:  lua5.1 tests/test_clash.lua   (or .tools/bin/glua.exe)
+-- The rules file is pure Lua; nothing here needs the engine.
+local R = dofile('external/mods/woo_clash_rules.lua')
+
+local failures = {}
+local function check(name, ok, detail)
+	if not ok then table.insert(failures, name .. (detail and (' (' .. detail .. ')') or '')) end
+end
+
+-- 1. the self-test the engine also runs
+local ok, fails, n = R.selftest()
+check('selftest', ok, table.concat(fails or {}, ', '))
+print(string.format('selftest: %d checks, %d failed', n, #fails))
+
+-- 2. fixtures: realistic, sparse and explicit-kit profiles
+local naruto = dofile('tests/fixtures/clash_naruto.lua')
+local sparse = dofile('tests/fixtures/clash_sparse.lua')
+local kitted = dofile('tests/fixtures/clash_kit.lua')
+
+local kn = R.deriveKit(naruto)
+check('naruto.skills', #kn.skills == 3)
+for i, sk in ipairs(kn.skills) do
+	check('naruto.skill' .. i .. '.state', type(sk.state) == 'number')
+	check('naruto.skill' .. i .. '.coins', sk.coins >= 1 and sk.coins <= 4)
+	check('naruto.skill' .. i .. '.not_mode', not tostring(sk.name):lower():find('mode', 1, true), sk.name)
+end
+check('naruto.super', kn.super and kn.super.power >= 1000)
+check('naruto.poses', #kn.poses >= 3)
+check('naruto.prefers_base_form', kn.skills[1].state < 10000, tostring(kn.skills[1].state))
+
+local ks = R.deriveKit(sparse)
+check('sparse.fallback_kit', ks.skills[1].fallback and ks.skills[2].state == 210 and ks.skills[3].state == 230)
+check('sparse.no_super', ks.super == nil)
+
+local kk = R.deriveKit(kitted)
+check('kit.explicit', kk.explicit)
+check('kit.explicit_states', kk.skills[1].state == 200 and kk.skills[2].state == 1000 and kk.super.state == 3000)
+check('kit.explicit_numbers', kk.skills[2].coins == 2 and kk.skills[2].base == 4 and kk.skills[2].coin == 5)
+check('kit.explicit_resist', kk.resist.blunt == 2 and kk.resist.pierce == 0.5)
+check('kit.explicit_lines', R.newUnit({pn = 1, side = 1, prof = kitted}).lines.clash[1] == 'Hold!')
+check('kit.dash_guard', kk.dash == 100 and kk.guard == 120)
+
+-- kit names: chain pieces ("Combo 2 - 1") never become a named skill or the finisher when named moves exist
+local combo = {persona = 'brawler', moves = {
+	{st = 200, name = 'Combo 2 - 1', hits = 1, dmg = 30, startup = 5, reach = 30},
+	{st = 205, name = 'Combo 2 - 2', hits = 1, dmg = 30, startup = 5, reach = 30},
+	{st = 210, name = 'Leaf Hurricane', hits = 1, dmg = 40, startup = 7, reach = 40},
+	{st = 1000, name = 'Combo 3 - 1', hits = 2, dmg = 60, startup = 6, reach = 40},
+	{st = 1050, name = 'Genjutsu - Start', hits = 1, dmg = 50, startup = 9, reach = 60},
+	{st = 1100, name = 'Fire Release', hits = 1, dmg = 50, startup = 9, reach = 60, power = 500},
+	{st = 3000, name = 'Combo Super 1', hits = 3, dmg = 90, startup = 9, reach = 60, power = 1000},
+	{st = 3100, name = 'Eight Gates', hits = 3, dmg = 90, startup = 9, reach = 60, power = 1000},
+}}
+local kc = R.deriveKit(combo)
+for i, sk in ipairs(kc.skills) do
+	local n = tostring(sk.name):lower()
+	check('kitname.no_combo_' .. i, not n:find('combo', 1, true) and not n:find('%d+%s*%-%s*%d+'), sk.name)
+end
+check('kitname.finisher_named', kc.skills[3].name == 'Fire Release' or kc.skills[3].name == 'Genjutsu', kc.skills[3].name)
+check('kitname.start_suffix_cut', (function() for _, sk in ipairs(kc.skills) do if sk.name == 'Genjutsu - Start' then return false end end return true end)())
+check('kitname.super_named', kc.super and kc.super.name == 'Eight Gates', kc.super and kc.super.name)
+check('kitname.generic', R.cleanName('Rasengan - Start') == 'Rasengan' and R.cleanName('Lightning Blade') == 'Lightning Blade')
+check('kitname.fragment', R.genericName('boxes at the same time.') and not R.genericName('ki blast')
+	and not R.genericName('Rasengan'))
+check('kitname.hitcount', R.cleanName('Stand 1 Sword - 1st Hit') == 'Stand 1 Sword' and R.cleanName('Rasengan: Hit 2') == 'Rasengan',
+	tostring(R.cleanName('Stand 1 Sword - 1st Hit')))
+local onlyCombo = R.deriveKit({moves = {{st = 200, name = 'Combo 1 - 1', hits = 1, dmg = 20}, {st = 1000, name = 'Combo 4 - 2', hits = 1, dmg = 20}}})
+check('kitname.slot_label_when_unnamed', onlyCombo.skills[1].name == 'Strike' and onlyCombo.skills[2].name == 'Technique', onlyCombo.skills[1].name .. '/' .. onlyCombo.skills[2].name)
+
+-- caption lines keyed by lore key
+local Sx = R.newFight({R.newUnit({pn = 1, side = 1, prof = kitted}), R.newUnit({pn = 2, side = 2, prof = {lore = {key = 'frost'}}})}, 5)
+check('lines.rival', R.line(Sx, Sx.byPn[1], 'rival', Sx.byPn[2]) == 'You again.')
+check('lines.missing', R.line(Sx, Sx.byPn[2], 'clash') == nil)
+
+-- 3. determinism: one seed, one fight
+local function fight(profs1, profs2, seed)
+	local units = {}
+	for i, p in ipairs(profs1) do table.insert(units, R.newUnit({pn = 2 * i - 1, side = 1, prof = p})) end
+	for i, p in ipairs(profs2) do table.insert(units, R.newUnit({pn = 2 * i, side = 2, prof = p})) end
+	local S = R.newFight(units, seed)
+	return S, R.simulate(S, 300)
+end
+local _, w1, t1, s1, b1 = fight({naruto}, {sparse}, 99)
+local _, w2, t2, s2, b2 = fight({naruto}, {sparse}, 99)
+check('replay.same', w1 == w2 and t1 == t2 and s1 == s2 and b1 == b2)
+
+-- 4. balance: every tier can beat the tier above it, and upsets happen; identical fighters are even
+local function tierProf(t, persona) return {tier = t, persona = persona or 'brawler', series = 'original'} end
+local N = 400
+local function rate(p1, p2)
+	local wins = 0
+	for seed = 1, N do
+		local _, w = fight({p1}, {p2}, seed * 7919)
+		if w == 1 then wins = wins + 1 end
+	end
+	return wins / N
+end
+for t = 1, 5 do
+	local r = rate(tierProf(t), tierProf(t + 1))
+	print(string.format('balance: tier %d beats tier %d in %.0f%% of 1v1 rounds', t, t + 1, r * 100))
+	check('balance.upset_t' .. t, r >= 0.12 and r <= 0.48, string.format('%.2f', r))
+end
+local even = rate(tierProf(3), tierProf(3))
+print(string.format('balance: mirror tier 3 side 1 wins %.0f%%', even * 100))
+check('balance.mirror', even >= 0.40 and even <= 0.60, string.format('%.2f', even))
+local farUp = rate(tierProf(1), tierProf(6))
+print(string.format('balance: tier 1 beats tier 6 in %.0f%%', farUp * 100))
+check('balance.far_gap_rare', farUp < 0.15, string.format('%.2f', farUp))
+for name in pairs(R.PERSONA) do
+	local r = rate(tierProf(3, name), tierProf(3, 'brawler'))
+	print(string.format('balance: %s vs brawler (tier 3) %.0f%%', name, r * 100))
+	check('balance.persona_' .. name, r >= 0.25 and r <= 0.75, string.format('%.2f', r))
+end
+
+-- 5. resonance: a full one-series team beats a mixed team of the same tiers more often, not always
+local function setTeam(n)
+	local t = {}
+	for i = 1, n do t[i] = {tier = 3, persona = 'brawler', series = 'one piece', lore = {key = 'op' .. i, groups = {'straw hat pirates'}}} end
+	return t
+end
+local function mixedTeam(n)
+	local t = {}
+	for i = 1, n do t[i] = {tier = 3, persona = 'brawler', series = 'other anime', lore = {key = 'mx' .. i}} end
+	return t
+end
+for _, size in ipairs({2, 3, 4, 5, 6}) do
+	local wins = 0
+	local M = 200
+	for seed = 1, M do
+		local _, w = fight(setTeam(size), mixedTeam(size), seed * 104729)
+		if w == 1 then wins = wins + 1 end
+	end
+	local r = wins / M
+	print(string.format('balance: full set %dv%d beats mixed team in %.0f%%', size, size, r * 100))
+	check('balance.resonance_' .. size, r >= 0.52 and r <= 0.82, string.format('%.2f', r))
+end
+
+-- tiers still count in a crowd: a team one tier up wins more often, never every round
+for _, size in ipairs({4, 6}) do
+	local wins, M = 0, 200
+	for seed = 1, M do
+		local up, down = {}, {}
+		for i = 1, size do up[i] = tierProf(4) down[i] = tierProf(3) end
+		local _, w = fight(down, up, seed * 15485863)
+		if w == 1 then wins = wins + 1 end
+	end
+	local r = wins / M
+	print(string.format('balance: tier 3 team beats tier 4 team %dv%d in %.0f%%', size, size, r * 100))
+	check('balance.team_upset_' .. size, r >= 0.03 and r <= 0.45, string.format('%.2f', r))
+end
+
+-- 6. pacing: rounds stay bounded (turns, scenes) from 1v1 to 6v6; 1v1 is not over in a blink
+local avgScenes = {}
+for _, size in ipairs({1, 2, 4, 5, 6}) do
+	local maxT, sumS, maxS = 0, 0, 0
+	local M = 100
+	for seed = 1, M do
+		local t1p, t2p = {}, {}
+		for i = 1, size do t1p[i] = tierProf(1 + (seed + i) % 6) t2p[i] = tierProf(1 + (seed * 3 + i) % 6) end
+		local _, w, turns, scenes = fight(t1p, t2p, seed)
+		check('pacing.winner_' .. size, w == 1 or w == 2)
+		maxT, maxS, sumS = math.max(maxT, turns), math.max(maxS, scenes), sumS + scenes
+	end
+	avgScenes[size] = sumS / M
+	print(string.format('pacing: %dv%d max %d turns, %.1f scenes avg, %d max', size, size, maxT, sumS / M, maxS))
+	check('pacing.turns_' .. size, maxT <= 40, tostring(maxT))
+	check('pacing.scenes_' .. size, maxS <= 30 + 18 * size, tostring(maxS))
+end
+-- engine time is about 3-4 s per action scene: 1v1 >= ~20 s, 4v4 ~1-3 min, 6v6 ~2-5 min
+-- (these mixed teams have no canon partners, so no follow-up damage: the long end of the window)
+check('pacing.duel_not_blink', avgScenes[1] >= 8, string.format('%.1f', avgScenes[1]))
+check('pacing.4v4_window', avgScenes[4] >= 18 and avgScenes[4] <= 50, string.format('%.1f', avgScenes[4]))
+check('pacing.6v6_window', avgScenes[6] >= 32 and avgScenes[6] <= 100, string.format('%.1f', avgScenes[6]))
+
+-- 7. a canon duo with a fated rival: banners, follow-ups and a fated clash all occur over a few rounds
+local sasuke = {tier = 3, persona = 'tactician', series = 'naruto', lore = {key = 'sasuke', groups = {'konoha', 'team 7'}, partners = {'naruto'}, rivals = {'naruto', 'itachi'}}}
+local itachi = {tier = 4, persona = 'effortless', series = 'naruto', lore = {key = 'itachi', groups = {'akatsuki', 'uchiha'}, partners = {'kisame'}, rivals = {'sasuke'}}}
+local kisame = {tier = 4, persona = 'warrior', series = 'naruto', lore = {key = 'kisame', groups = {'akatsuki'}, partners = {'itachi'}}}
+local follow, fated, banner = 0, 0, 0
+for seed = 1, 30 do
+	local units = {R.newUnit({pn = 1, side = 1, prof = naruto}), R.newUnit({pn = 3, side = 1, prof = sasuke}),
+		R.newUnit({pn = 2, side = 2, prof = itachi}), R.newUnit({pn = 4, side = 2, prof = kisame})}
+	local S = R.newFight(units, seed)
+	banner = banner + #S.banners[1] + #S.banners[2]
+	while not R.over(S) and S.turn < 80 do
+		R.newTurn(S)
+		while true do
+			local sc = R.step(S)
+			if not sc then break end
+			if sc.follow and sc.follow.kind == 'followup' then follow = follow + 1 end
+			if sc.fated then fated = fated + 1 end
+			if R.over(S) then break end
+		end
+	end
+end
+print(string.format('teams: %d banners, %d follow-ups, %d fated clashes over 30 rounds', banner, follow, fated))
+check('teams.banners', banner >= 60)
+check('teams.followups', follow >= 10)
+check('teams.fated', fated >= 5)
+
+-- 8. a canon 6v6 (Team 7 and friends against the Akatsuki): banners, follow-ups and fated clashes show up
+local function nin(key, tier, persona, groups, partners, rivals)
+	return {display = key, tier = tier, persona = persona, series = 'naruto', lore = {key = key, groups = groups, partners = partners or {}, rivals = rivals or {}}}
+end
+local konoha = {
+	nin('naruto', 4, 'rushdown', {'konoha', 'team 7'}, {'sasuke', 'sakura', 'kakashi'}, {'sasuke', 'pain'}),
+	nin('sasuke', 4, 'tactician', {'konoha', 'team 7'}, {'naruto'}, {'naruto', 'itachi'}),
+	nin('sakura', 3, 'brawler', {'konoha', 'team 7'}, {'naruto', 'sasuke'}, {}),
+	nin('kakashi', 4, 'tactician', {'konoha', 'team 7'}, {'naruto', 'guy'}, {'guy', 'obito'}),
+	nin('guy', 4, 'warrior', {'konoha'}, {'kakashi', 'lee'}, {'kakashi', 'kisame'}),
+	nin('lee', 3, 'rushdown', {'konoha'}, {'guy'}, {'gaara'}),
+}
+local akatsuki = {
+	nin('itachi', 5, 'effortless', {'akatsuki', 'uchiha'}, {'kisame'}, {'sasuke'}),
+	nin('kisame', 4, 'warrior', {'akatsuki'}, {'itachi'}, {'guy'}),
+	nin('pain', 5, 'effortless', {'akatsuki'}, {'konan'}, {'naruto'}),
+	nin('konan', 4, 'zoner', {'akatsuki'}, {'pain'}, {}),
+	nin('deidara', 4, 'zoner', {'akatsuki'}, {'sasori'}, {}),
+	nin('sasori', 4, 'trickster', {'akatsuki'}, {'deidara'}, {}),
+}
+local follow6, fated6, banner6, assists6, rounds6, scenes6 = 0, 0, 0, 0, 40, 0
+for seed = 1, rounds6 do
+	local units = {}
+	for i = 1, 6 do
+		table.insert(units, R.newUnit({pn = i <= 4 and 2 * i - 1 or 8 + 2 * (i - 4) - 1, side = 1, prof = konoha[i]}))
+		table.insert(units, R.newUnit({pn = i <= 4 and 2 * i or 8 + 2 * (i - 4), side = 2, prof = akatsuki[i]}))
+	end
+	local S = R.newFight(units, seed * 31)
+	banner6 = banner6 + #S.banners[1] + #S.banners[2]
+	while not R.over(S) and S.turn < 120 do
+		R.newTurn(S)
+		while true do
+			local sc = R.step(S)
+			if not sc then break end
+			if sc.follow and sc.follow.kind == 'followup' then follow6 = follow6 + 1 end
+			if sc.follow and sc.follow.kind == 'assist' then assists6 = assists6 + 1 end
+			if sc.fated then fated6 = fated6 + 1 end
+			scenes6 = scenes6 + 1
+			if R.over(S) then break end
+		end
+	end
+	check('six.ends_' .. seed, R.over(S))
+end
+print(string.format('6v6: %d banners, %d follow-ups, %d assists, %d fated clashes over %d rounds, %.1f scenes avg', banner6, follow6, assists6, fated6, rounds6, scenes6 / rounds6))
+check('six.canon_pace', scenes6 / rounds6 >= 30 and scenes6 / rounds6 <= 70, string.format('%.1f', scenes6 / rounds6))
+check('six.banners', banner6 >= rounds6 * 2)
+check('six.followups_every_round', follow6 >= rounds6 * 2, tostring(follow6))
+check('six.fated', fated6 >= rounds6, tostring(fated6))
+
+-- 9. lore teams: two canon sets for the viewer, seedable, one lore key per match; a hand-picked side is
+-- filled with partners first
+local pool = {}
+for _, p in ipairs(konoha) do table.insert(pool, {def = p.lore.key .. '.def', key = p.lore.key, series = 'naruto', tier = p.tier, groups = p.lore.groups, partners = p.lore.partners, rivals = p.lore.rivals}) end
+for _, p in ipairs(akatsuki) do table.insert(pool, {def = p.lore.key .. '.def', key = p.lore.key, series = 'naruto', tier = p.tier, groups = p.lore.groups, partners = p.lore.partners, rivals = p.lore.rivals}) end
+table.insert(pool, {def = 'naruto2.def', key = 'naruto', series = 'naruto', tier = 4, groups = {'konoha'}})
+for i = 1, 8 do table.insert(pool, {def = 'goku' .. i .. '.def', key = 'dbz' .. i, series = 'dragon ball', tier = 3 + i % 3, groups = {'z fighters'}}) end
+local function keys(team) local t = {} for _, e in ipairs(team) do table.insert(t, e.key) end return table.concat(t, ',') end
+local ta, tb = R.loreTeams(pool, 6, R.rng(77))
+local ta2, tb2 = R.loreTeams(pool, 6, R.rng(77))
+check('lore.sizes', #ta == 6 and #tb == 6, #ta .. 'v' .. #tb)
+check('lore.seeded', keys(ta) == keys(ta2) and keys(tb) == keys(tb2))
+local seenK, dup = {}, false
+for _, e in ipairs(ta) do if seenK[e.key] then dup = true end seenK[e.key] = true end
+for _, e in ipairs(tb) do if seenK[e.key] then dup = true end seenK[e.key] = true end
+check('lore.unique_keys', not dup)
+local function cohesive(team)
+	local series = {}
+	for _, e in ipairs(team) do series[e.series] = (series[e.series] or 0) + 1 end
+	local top = 0
+	for _, n in pairs(series) do top = math.max(top, n) end
+	return top >= #team - 1
+end
+local coh, variety, sets, turncoats = 0, {}, 0, 0
+local function tied(x, y) -- same lore group and not canon rivals: they belong on one side
+	for _, r in ipairs(x.rivals or {}) do if r == y.key then return false end end
+	for _, r in ipairs(y.rivals or {}) do if r == x.key then return false end end
+	for _, g in ipairs(x.groups or {}) do for _, h in ipairs(y.groups or {}) do if g == h then return true end end end
+	return false
+end
+for seed = 1, 60 do
+	local a, b = R.loreTeams(pool, 6, R.rng(seed * 13))
+	for _, x in ipairs(a) do for _, y in ipairs(b) do if tied(x, y) then turncoats = turncoats + 1 end end end
+	if cohesive(a) and cohesive(b) then coh = coh + 1 end
+	variety[keys(a)] = true
+	local u1 = {}
+	for i, e in ipairs(a) do u1[i] = R.newUnit({pn = i, side = 1, prof = {series = e.series, lore = {key = e.key, groups = e.groups, partners = e.partners}}}) end
+	if #R.resonance(u1) > 0 then sets = sets + 1 end
+end
+local nVar = 0
+for _ in pairs(variety) do nVar = nVar + 1 end
+print(string.format('lore teams: %d/60 cohesive pairs, %d distinct first teams, %d/60 with a resonance banner', coh, nVar, sets))
+check('lore.cohesive', coh >= 50, tostring(coh))
+check('lore.no_turncoats', turncoats == 0, tostring(turncoats))
+check('lore.random_each_time', nVar >= 3, tostring(nVar))
+check('lore.resonance', sets == 60, tostring(sets))
+local filled = R.fillTeam({pool[1]}, pool, 6, R.rng(5))
+check('fill.size', #filled == 6)
+check('fill.keeps_pick', filled[1].key == 'naruto')
+check('fill.partner_first', filled[2].key == 'sasuke' or filled[2].key == 'sakura' or filled[2].key == 'kakashi', filled[2].key)
+local seenF = {}
+for _, e in ipairs(filled) do check('fill.unique_' .. e.key, not seenF[e.key]) seenF[e.key] = true end
+local small = R.fillTeam({pool[1]}, {pool[1], pool[2]}, 6, R.rng(5))
+check('fill.short_pool', #small == 2)
+
+if #failures > 0 then
+	print('CLASH TESTS FAILED: ' .. #failures)
+	for _, f in ipairs(failures) do print('  ' .. f) end
+	os.exit(1)
+end
+print('clash rules tests passed')

@@ -25,6 +25,8 @@ class UpgradePack(unittest.TestCase):
         self.files = {
             "external/mods/woo_brain.lua": b"local VERSION = '0.9.0-beta.2'\r\n",
             "data/woo_brain.zss": b"; bridge\r\n",
+            "external/mods/woo_clash.lua": b"-- director\n",
+            "external/mods/someone_elses.lua": b"-- another mod in the player's install\n",
             "woo/tools/run_match.py": b"print('runner')\n",
             "woo/tools/select_shot.lua": b"print('shot')\r\n",
             "tests/fixtures/timeout_result.lua": b"-- regression module\n",
@@ -62,6 +64,7 @@ class UpgradePack(unittest.TestCase):
         expected = {
             "external/mods/woo_brain.lua": self.files["external/mods/woo_brain.lua"],
             "data/woo_brain.zss": self.files["data/woo_brain.zss"],
+            "external/mods/woo_clash.lua": self.files["external/mods/woo_clash.lua"],
             "woo/tools/run_match.py": self.files["woo/tools/run_match.py"],
             "woo/tools/select_shot.lua": self.files["woo/tools/select_shot.lua"],
             "tests/fixtures/timeout_result.lua": self.files["tests/fixtures/timeout_result.lua"],
