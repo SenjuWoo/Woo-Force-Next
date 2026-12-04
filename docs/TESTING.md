@@ -27,8 +27,13 @@ For controlled KO or double-KO checks, replace the module above with `tests/fixt
 seconds instead of preloading the whole roster), runs a match with the brain, and writes its own log. The scripts below call it in parallel.
 They expect the **full install layout** the author uses (engine, a roster, generated profiles), so they are developer tools, not something that runs from a bare clone.
 
+Test matches are **muted and parked off-screen** on purpose, so a batch does not take over the desktop or the speakers. To see and hear
+one, add `--visible` to `run_match.py` (normal window, sound on), or run `python woo/tools/clash_check.py --show --size 6` for a Clash Watch
+fight between two lore teams at normal speed.
+
 | Script | What it checks | Pass condition |
 |---|---|---|
+| `clash_check.py --quick` (`--teams`, `--menu`, `--menu-flow`, `--fault`, `--shots`) | Clash Watch on the real engine: five duels; 2v2, 4v4 and 6v6 with lore teams; the two menu entries; a whole 6v6 started from the menu; a 6v6 with an injected error while a fighter is held down. Each run is judged from the director's log (scenes, banners, follow-ups, a winner, no `CLASH ERROR` outside the fault run) | Exit 0 |
 | `finisher_check.py --n 14` (`--team 2 --n 8` for 2v2) | Every logged super of 1 bar or more starts only when the enemy is under its `need`% of life, or the fighter itself is under about 34%, or a canon partner opened it (a super started with the brain's own gate open after a heal swing is counted as "tail") | 0 violations |
 | `stall_ab.py --n 20 --seed 11 --modes on` | Share of 1-round, infinite-time matches (like Watch mode) that hit the stall breaker | 10% or less; compare with `--modes off` to see whether the brain causes a stall |
 | `ladder.py --matches 60 --jobs 2 --out <file>` | Plays matches across power tiers; reports how often the higher tier wins a round by tier gap, and each tier's mean Elo. Resumable: a rerun with the same seed and sizes plays only the matches missing from `<file>.done`; a failed match is retried once, and one that fails twice is listed and makes the run exit 1 | Win rate rises with the tier gap |

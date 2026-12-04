@@ -9,7 +9,7 @@
 
 ## What you need
 
-These instructions describe beta.2. Its [upgrade ZIP](../../../releases/tag/v0.9.0-beta.2) updates the beta.1 full game; the existing full-game parts remain the base download.
+These instructions describe 0.10.0-beta.1. Its [upgrade ZIP](../../../releases/tag/v0.10.0-beta.1) updates the 0.9.0-beta.1 full game (with or without the beta.2 upgrade); the existing full-game parts remain the base download.
 
 - Windows 10 or 11. Only Windows 11 has been tested.
 - [Ikemen GO v1.0.0](https://github.com/ikemen-engine/Ikemen-GO/releases/tag/v1.0.0) (the `Ikemen_GO.exe` release). Other versions are untested.
@@ -18,7 +18,7 @@ These instructions describe beta.2. Its [upgrade ZIP](../../../releases/tag/v0.9
 
 ## Updating the full Woo Force Next game
 
-Close the game, back up `external/mods/woo_brain.lua`, `data/woo_brain.zss` and `woo/tools/`, then extract `Woo-Force-Next-Upgrade-0.9.0-beta.2.zip` into the existing game root and replace those files. It leaves settings, saves, generated profiles and learned data untouched. Verify the ZIP against its release's `SHA256SUMS.txt`. Playing needs no Python; optional tools use `pip install -r woo/tools/requirements.txt`.
+Close the game, back up `external/mods/woo_brain.lua`, `data/woo_brain.zss` and `woo/tools/`, then extract `Woo-Force-Next-Upgrade-0.10.0-beta.1.zip` into the existing game root and replace those files. It adds three files next to the brain (`external/mods/woo_clash.lua`, `woo_clash_rules.lua`, `woo_clash_show.lua`): Clash Watch, which appears in the main menu next to WATCH. It leaves settings, saves, generated profiles and learned data untouched. Verify the ZIP against its release's `SHA256SUMS.txt`. Playing needs no Python; optional tools use `pip install -r woo/tools/requirements.txt`.
 
 The upgrade is not a standalone game or a complete first-time brain kit for another roster. For your own Ikemen installation, use the source and follow the steps below. The historical beta.1 brain kit can also be installed first, then upgraded.
 
@@ -52,7 +52,7 @@ for you (it carries only the two tools step 6 needs). You still have to do steps
 7. **Optional: the palette fix.** Stock Ikemen GO v1.0.0 picks a random palette for an AI fighter whose `pal.defaults` is blank. `patches/start-lua-palette-default.patch`
    makes it use the first free slot instead. Apply it to `external/script/start.lua` with `patch -l -p0 < patches/start-lua-palette-default.patch`, or paste the 9 added lines by hand
    (in `start.f_selectPal`, in the "default palette for AI" branch, right after the `pal_defaults` loop). The brain does not need it.
-8. **Play.** Start Ikemen GO, pick Watch mode (or any AI-controlled fight). For this source version, `woo/logs/brain.log` should start with `woo_brain 0.9.0-beta.2 (BETA) loaded`.
+8. **Play.** Start Ikemen GO, pick Watch mode (or any AI-controlled fight). For this source version, `woo/logs/brain.log` should start with `woo_brain 0.10.0-beta.1 (BETA) loaded`.
 
 ## Switching it off
 

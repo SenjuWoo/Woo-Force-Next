@@ -1,4 +1,4 @@
-# Known issues (source 0.9.0-beta.2)
+# Known issues (source 0.10.0-beta.1)
 
 This is a BETA. These are the problems the author knows about; there will be others.
 
@@ -6,6 +6,12 @@ This is a BETA. These are the problems the author knows about; there will be oth
 - **First-cut roster.** The download holds 996 anime characters (the original Jump Force-style set, [docs/ROSTER.tsv](ROSTER.tsv)). The custom additions (non-anime, original and adult characters) are left out for now.
 - **Community characters vary.** They were made by many authors over many years: a few crash, look wrong, have odd hitboxes or are badly balanced. The author's overlay fixes ship with the game; report anything else with the character's name.
 - **Size.** About 58 GiB extracted, split into ZIP parts because a release file cannot exceed 2 GiB.
+
+## The game stops while loading
+- **Four characters keep their state files under a `.part` extension** (`CAP.part`, `HUB.part`, `SYS.part` in *Diavolo*,
+  *Diavolo Requiem*, *Goku_Xeno_SS4* and *SS4 LB Goku*). A cleanup tool that deletes `*.part` as unfinished downloads removes them,
+  and the engine then stops with `failed to preload ...` before the menu. `python woo/tools/install_check.py` names every missing
+  file; restore them from the game download (parts 05, 09 and 17).
 
 ## Not yet verified
 - **No human play-test of this build.** All evidence is automated AI-vs-AI at 4x speed (see [TESTING.md](TESTING.md)).
@@ -32,3 +38,11 @@ This is a BETA. These are the problems the author knows about; there will be oth
 - Several tools assume the author's layout (`chars_fix` overlays, a generated `select.def`). Some characters in that roster only load thanks to local
   overlay fixes that are not part of this repository.
 - Windows only. Other systems are untested.
+
+## Clash Watch
+
+New in 0.10.0-beta.1 and tested only by automated runs. Twelve fighters crowd a 4:3 screen, about half of the
+skill captions are generic (Strike, Technique) because many characters name only their specials, a round between
+teams a whole tier apart can end in about a minute, and tag modes are not directed. An error hands every fighter
+back to its own AI and the round ends as a normal watch fight (`CLASH ERROR` in `woo/logs/brain.log`).
+Full list: [CLASH.md](CLASH.md#known-limits).

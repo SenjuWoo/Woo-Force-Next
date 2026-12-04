@@ -20,7 +20,7 @@ Flags:   -woo off            disable the brain for this run
 Other:   woo_brain.director = '<name>' hands every fighter to another director (Clash Watch); nil takes them back
 ]]
 
-local VERSION = '0.9.0-beta.2' -- keep in step with CHANGELOG.md (tests/test_repo.py enforces it)
+local VERSION = '0.10.0-beta.1' -- keep in step with CHANGELOG.md (tests/test_repo.py enforces it)
 
 local W = {
 	enabled = getCommandLineValue('-woo') ~= 'off',
