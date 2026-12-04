@@ -7,6 +7,7 @@ usage: python woo/tools/gate.py [--quick]
   unittest     python -m unittest discover -s tests                     (skipped by --quick)
   imaging      Pillow and NumPy import, and the PNG8/RLE8/PCX decoders run, with DeprecationWarning as an error
   selftest     roster_analyzer.py --selftest and the identity.py self-check
+  install      install_check.py: every listed character has its files (only where data/select.def exists)
   lua syntax   every .lua Git knows about (tracked or new, not ignored): luac5.1/luac -p, else loadfile() in a runner
   lua tests    every tests/test_*.lua, found by glob                    (skipped by --quick)
 
@@ -133,6 +134,10 @@ def main(argv=None):
 
     g.command("selftest roster_analyzer", [py, "woo/tools/roster_analyzer.py", "--selftest"])
     g.command("selftest identity", [py, "woo/tools/identity.py"])
+    if (ROOT / "data" / "select.def").is_file():  # a game install; a bare clone has no roster to check
+        g.command("install", [py, "woo/tools/install_check.py"])
+    else:
+        g.verdict("install", None, "skipped: no data/select.def (not a game install)")
 
     luac = find(["luac5.1", "luac"], ["luac5.1"])
     runner = find(["lua5.1", "lua"], ["lua5.1", "glua"])
