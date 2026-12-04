@@ -4,7 +4,9 @@ Samples characters per tier (profiles' `tier`, 1-6), pairs them randomly across 
 matches at --speed (2 at a time), takes each round's winner from the engine result flags,
 then reports Elo per character and the tier-vs-tier round win rate. The lore order should hold (higher
 tier wins more) while upsets still happen: the TIER atk/def multipliers in woo_brain.lua are tuned
-against this table. Resumable: results append to woo/roster/ladder_rounds.tsv.
+against this table. Resumable: results append to woo/roster/ladder_rounds.tsv and finished job numbers to
+<out>.done, so a rerun with the same seed and sizes plays only what is missing. A match that fails is
+retried once; one that fails twice is listed and the run exits 1 after the report.
 
 usage: python ladder.py [--per-tier 8] [--matches 120] [--seed 3] [--speed 4] [--jobs 2] [--out FILE] [--report]
 """
@@ -41,7 +43,21 @@ rows = [r for r in csv.DictReader(open(ROOT / "woo" / "roster" / "summary.csv", 
 tier_of = {r["def"]: int(r["tier"]) for r in rows}
 
 
+FAILED = []  # (job number, last lines of the failure)
+
+
 def play(job):
+    try:
+        return job[0], play_once(job), None
+    except RuntimeError:
+        time.sleep(5)  # the engine sometimes fails to start under load: one more try before it counts
+        try:
+            return job[0], play_once(job), None
+        except RuntimeError as ex:
+            return job[0], [], str(ex)[-600:]
+
+
+def play_once(job):
     i, p1, p2 = job
     log = f"woo/logs/ladder/{i}.log"  # one log per job: two shared logs mixed overlapping jobs' rounds
     lp = ROOT / log
@@ -66,16 +82,39 @@ if not a.report:
     for i in range(a.matches):
         p1, p2 = rng.sample(pool, 2)
         jobs.append((i, p1, p2))
+    # the job list is a pure function of the seed and sizes, so a job number names the same pairing on a rerun
+    DONE = OUT.with_name(OUT.name + ".done")
+    key = f"seed={a.seed} per_tier={a.per_tier} matches={a.matches}"
+    finished = set()
+    if DONE.exists():
+        head, *nums = DONE.read_text(encoding="utf-8").splitlines()
+        if head != key:
+            raise SystemExit(f"{DONE} belongs to another run ({head}); use a new --out or the same seed and sizes")
+        finished = {int(n) for n in nums if n.strip()}
+    elif OUT.exists() and OUT.stat().st_size:
+        raise SystemExit(f"{OUT} has rounds but no {DONE.name}: use a new --out (appending would count matches twice)")
+    else:
+        OUT.parent.mkdir(parents=True, exist_ok=True)
+        DONE.write_text(key + "\n", encoding="utf-8")
+    todo = [j for j in jobs if j[0] not in finished]
+    if finished:
+        print(f"resuming: {len(finished)} of {len(jobs)} matches already played", flush=True)
     done = 0
     t0 = time.time()
-    with ThreadPoolExecutor(a.jobs) as ex, open(OUT, "a", encoding="utf-8") as fh:
-        for res in ex.map(play, jobs):
+    with ThreadPoolExecutor(a.jobs) as ex, open(OUT, "a", encoding="utf-8") as fh, open(DONE, "a", encoding="utf-8") as dh:
+        for i, res, err in ex.map(play, todo):
+            if err:
+                FAILED.append((i, err))
+                print(f"match {i} failed twice: {err.strip().splitlines()[-1] if err.strip() else '?'}", flush=True)
+                continue
             for p1, p2, w in res:
                 fh.write(f"{p1}\t{p2}\t{w}\n")
             fh.flush()
+            dh.write(f"{i}\n")
+            dh.flush()
             done += 1
             if done % 10 == 0:
-                print(f"{done}/{len(jobs)} matches ({time.time() - t0:.0f}s)", flush=True)
+                print(f"{done}/{len(todo)} matches ({time.time() - t0:.0f}s)", flush=True)
 
 # report
 games = [ln.rstrip("\n").split("\t") for ln in OUT.read_text(encoding="utf-8").splitlines()] if OUT.exists() else []
@@ -109,3 +148,6 @@ for d, v in elo.items():
 for t in sorted(tiers):
     v = tiers[t]
     print(f"  tier {t}: mean Elo {sum(v) / len(v):.0f} over {len(v)} characters")
+if FAILED:
+    print(f"{len(FAILED)} match(es) failed twice and are not in the table: {[i for i, _ in FAILED]} (rerun to retry them)")
+    raise SystemExit(1)

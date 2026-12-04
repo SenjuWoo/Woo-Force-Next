@@ -6,13 +6,18 @@ What it does, per fighter, every game tick:
          the character's real command inputs from its parsed move catalog, so the
          character's own State -1 rules decide what comes out. It guards, punishes,
          chains combos, spaces by persona, and coordinates with teammates.
-  coach  (own AI is strong): the character's AI keeps playing; the brain only sets
-         its AI level by power tier and applies power scaling.
+  overmind (it has an AI of its own, the default): that AI keeps playing and the brain adds its layers on
+         top: finisher discipline, team play, guard and punish reads, lore, morale.
+  coach  (-woo.pN own): the character's AI plays alone; the brain only sets its AI level by power tier
+         and applies power scaling.
 Data:    woo/roster/chars/<slug>.json from woo/tools/roster_analyzer.py
 Log:     woo/logs/brain.log (per-round summary, errors)
 Keys:    F7 brain overlay on/off, F8 brain on/off (live A/B against stock AI)
 Flags:   -woo off            disable the brain for this run
-         -woo.p<N> own|pilot  force a mode for player N (A/B tests)
+         -woo.p<N> own|pilot|overmind  force a mode for player N (A/B tests)
+         -woo.seed N         seed the brain's own dice (the engine's and each character's stay random)
+         -woo.rivalry <file>|off  where the record between fighters is kept (default woo/roster/rivalry.tsv)
+Other:   woo_brain.director = '<name>' hands every fighter to another director (Clash Watch); nil takes them back
 ]]
 
 local VERSION = '0.9.0-beta.2' -- keep in step with CHANGELOG.md (tests/test_repo.py enforces it)
@@ -26,7 +31,9 @@ local W = {
 	hist = {},       -- per player: last 64 ticks of state, for reaction delay
 	lastTick = -1,
 	round = -1,
-	err = nil,
+	err = nil,       -- the brain's tick threw: it sits out the rest of that round (errRound), then starts over
+	errN = 0,        -- errors this match; three and it stays off until the next match
+	director = nil,  -- set by another director (external/mods/woo_clash.lua): the brain stands down while it is set
 	verbose = getCommandLineValue('-woo.verbose') ~= nil,
 	probe = getCommandLineValue('-woo.probe') ~= nil,
 	trace = tonumber(getCommandLineValue('-woo.trace') or ''), -- log every Nth tick per fighter
@@ -54,6 +61,7 @@ do
 	local f = io.open(LEAK_PATH, 'r')
 	if f then
 		for ln in f:lines() do
+			ln = ln:gsub('\r$', '') -- a file saved by a Windows editor: without this every line was dropped silently
 			local d, c, v = ln:match('^(.-)\t(%w+)\t(%d+)$')
 			if d and c == 'free' then
 				W.free[d] = W.free[d] or {}
@@ -67,17 +75,55 @@ do
 	end
 end
 
+-- The record between fighters, kept across matches: who took how many rounds off whom, 1v1 rounds only.
+-- <winner def> TAB <loser def> TAB <rounds>, one line appended per round and added up on load. Old opponents
+-- know each other's moves sooner (knowOf), speak of the score (banterLine), and the one who is behind comes in
+-- with a grudge (morale). `-woo.rivalry off` keeps nothing; the test runner gives every sample an empty file.
+local RIVALRY_PATH = getCommandLineValue('-woo.rivalry') or 'woo/roster/rivalry.tsv'
+W.record = {}
+local function recordAdd(a, b, n)
+	W.record[a] = W.record[a] or {}
+	W.record[a][b] = (W.record[a][b] or 0) + n
+end
+if RIVALRY_PATH ~= 'off' then
+	local f = io.open(RIVALRY_PATH, 'r')
+	if f then
+		local lines, pairsN = 0, 0
+		for ln in f:lines() do
+			local a, b, n = ln:gsub('\r$', ''):match('^(.-)\t(.-)\t(%d+)$')
+			if a then
+				lines = lines + 1
+				if not (W.record[a] and W.record[a][b]) then pairsN = pairsN + 1 end
+				recordAdd(a, b, tonumber(n))
+			end
+		end
+		f:close()
+		if lines > 2 * pairsN + 500 then -- the journal has grown: write the totals back
+			local out = io.open(RIVALRY_PATH, 'w')
+			if out then
+				for a, row in pairs(W.record) do
+					for b, n in pairs(row) do out:write(a .. '\t' .. b .. '\t' .. n .. '\n') end
+				end
+				out:close()
+			end
+		end
+	end
+end
+local function met(a, b) -- rounds a took off b, rounds b took off a
+	return (W.record[a] and W.record[a][b]) or 0, (W.record[b] and W.record[b][a]) or 0
+end
+
 local BIT = {U = 1, D = 2, B = 4, F = 8, a = 16, b = 32, c = 64, x = 128, y = 256, z = 512, s = 1024}
 
 -- Power tiers: how sharp the brain plays and how hard the fighter hits.
 -- react = frames before it responds to something new, skill = 0..1 execution/decision quality.
 local TIER = {
-	[1] = {react = 16, skill = 0.35, ai = 4, atk = 0.80, def = 0.85},
-	[2] = {react = 12, skill = 0.50, ai = 5, atk = 0.90, def = 0.92},
+	[1] = {react = 16, skill = 0.35, ai = 4, atk = 0.86, def = 0.90},
+	[2] = {react = 12, skill = 0.50, ai = 5, atk = 0.93, def = 0.95},
 	[3] = {react = 9,  skill = 0.65, ai = 6, atk = 1.00, def = 1.00},
-	[4] = {react = 7,  skill = 0.78, ai = 7, atk = 1.08, def = 1.06},
-	[5] = {react = 5,  skill = 0.88, ai = 8, atk = 1.18, def = 1.14},
-	[6] = {react = 3,  skill = 0.96, ai = 8, atk = 1.30, def = 1.25},
+	[4] = {react = 7,  skill = 0.78, ai = 7, atk = 1.06, def = 1.04},
+	[5] = {react = 5,  skill = 0.88, ai = 8, atk = 1.12, def = 1.09},
+	[6] = {react = 3,  skill = 0.96, ai = 8, atk = 1.20, def = 1.15},
 }
 
 -- Personas: how the character thinks.
@@ -115,12 +161,13 @@ local function bits(...)
 end
 
 -- ------------------------------------------------------------------ logging
+-- One handle for the whole run. Measured on the engine's Lua (2,000 lines): open + append + close per line
+-- costs 120-360 us on average and stalled for up to 410 ms; one handle costs 4 us and never over 1 ms.
+-- The engine's Lua writes straight through to the file, so nothing is lost if the process is killed.
+local logFile
 local function log(msg)
-	local f = io.open(LOG_PATH, 'a')
-	if f then
-		f:write(os.date('%Y-%m-%d %H:%M:%S ') .. msg .. '\n')
-		f:close()
-	end
+	logFile = logFile or io.open(LOG_PATH, 'a')
+	if logFile then logFile:write(os.date('%Y-%m-%d %H:%M:%S ') .. msg .. '\n') end
 end
 
 -- ------------------------------------------------------------------ profiles
@@ -186,12 +233,31 @@ end
 
 local function knowOf(F, e)
 	local k = ekey(e)
-	if F.know[k] == nil then F.know[k] = familiarity(F, W.F[e.pn]) end
+	if F.know[k] == nil then
+		local w, l = met(F.def or '', k) -- every round they fought before taught it something
+		F.know[k] = math.min(1, familiarity(F, W.F[e.pn]) + math.min(0.30, 0.04 * (w + l)))
+	end
 	return F.know[k]
 end
 
-local function rx(F, e) -- reaction delay: the familiar read the opening moves sooner
-	return math.max(2, math.floor(F.T.react * (1 - 0.4 * knowOf(F, e)) + 0.5))
+-- reaction delay: the familiar read the opening moves sooner, the fired up are a touch quicker, the rattled slower
+local function rx(F, e)
+	return math.max(2, math.floor(F.T.react * (1 - 0.4 * knowOf(F, e)) * (1 - 0.08 * (F.morale or 0)) + 0.5))
+end
+
+-- Morale: -1 rattled .. +1 fired up, 0 is a level head. It moves with the fight (heart below, moraleTick) and
+-- bends how the fighter plays, never how hard it hits: reaction time by up to 8%, and past +-0.6 its drive
+-- (fired up: more attack and meter; rattled: more guard, less attack). Who they are decides how they take it:
+-- a berserker or a feral fighter is fed by pain, the proud shrug off a setback, the loyal feel a teammate's
+-- fate half again as much, the effortless barely move.
+local function heart(F, d, ally)
+	if d < 0 then
+		if F.persona == 'berserker' or F.traits.feral then d = -0.5 * d
+		elseif F.traits.proud then d = 0.6 * d end
+	end
+	if ally and F.traits.loyal then d = 1.5 * d end
+	if F.persona == 'effortless' then d = 0.4 * d end
+	F.morale = clamp((F.morale or 0) + d, -1, 1)
 end
 
 -- How far an opponent's attacks reach, as far as this fighter knows (the sprite shows some of it at once)
@@ -355,6 +421,8 @@ local function initFighter(s)
 	for _, t in ipairs(idt.traits or {}) do F.traits[t] = true end
 	F.hold = idt.hold or (F.persona == 'zoner' and 300 or 130)
 	F.mom, F.momN = {}, {}
+	F.morale, F.mBand, F.mSeen, F.mMet = 0, 0, {}, {}
+	F.lines = prof and type(prof.lines) == 'table' and prof.lines or nil -- the character's own captions (woo.json)
 	-- intelligence: how fast it reads an opponent and counters what beat it (scouting rate, round-2 adaptation)
 	F.iq = clamp(0.25 + 0.35 * F.T.skill + (PERSONA_IQ[F.persona] or 0) + (F.traits.disciplined and 0.08 or 0)
 		- (F.traits.feral and 0.15 or 0), 0.1, 1.0)
@@ -415,7 +483,7 @@ end
 
 -- Apply AI level / input routing / power scaling. `newRound` re-arms the one-shot
 -- scaling in woo_brain.zss; an F8 toggle mid-round must not scale twice.
-local function applyRound(F, s, newRound, gap)
+local function applyRound(F, s, newRound, gap, res)
 	player(s.pn)
 	if newRound then
 		mapSet('_woo_scaled', 0); mapSet('_woo_maxhits', 0); mapSet('_woo_breaks', 0)
@@ -433,6 +501,7 @@ local function applyRound(F, s, newRound, gap)
 			F.secondWind = math.min(0.50, (0.10 * math.min(gap, 3) + 0.25 * clamp(F.lastDom or 0, 0, 1)) * math.min(F.roundsLost, 2))
 			atk, def = atk * (1 + F.secondWind), def * (1 + F.secondWind)
 		end
+		atk, def = atk * (1 + (res or 0)), def * (1 + (res or 0)) -- team resonance (resonance below)
 		mapSet('_woo_atk', atk)
 		mapSet('_woo_def', def)
 	else
@@ -724,6 +793,35 @@ local function bond(Fa, Fb)
 	return 0.25, ''
 end
 
+-- Team resonance: a team that belongs together fights above itself. Per teammate: canon partners 3%, a shared
+-- faction 2%, the same series 1%; when every teammate is tied to this fighter and there are two or more of
+-- them (a full set) 2% more; 8% at most, on attack and defence. A mixed team gets nothing and loses nothing.
+local function resonance(F, s, S)
+	local sum, n, tied, best, bestV = 0, 0, 0, '', 0
+	for pn2, s2 in pairs(S) do
+		local F2 = W.F[pn2]
+		if pn2 ~= s.pn and s2.side == s.side and F2 then
+			n = n + 1
+			local _, why = bond(F, F2)
+			local v = 0
+			if why == 'PARTNERS' then
+				v = 0.03
+			elseif why ~= '' and why ~= 'RIVALS' and why ~= 'MIRROR' then
+				v = 0.02
+			else
+				local sa, sb = F.prof and F.prof.series, F2.prof and F2.prof.series
+				if sa and sa == sb and not COLLECTIVE[sa] then v, why = 0.01, sa:upper() end
+			end
+			if v > 0 then
+				tied, sum = tied + 1, sum + v
+				if v > bestV then best, bestV = why, v end
+			end
+		end
+	end
+	if n >= 2 and tied == n then sum = sum + 0.02 end
+	return math.min(0.08, sum), best
+end
+
 -- Team events (rescue a teammate, relay a combo) roll once per event, so a fighter
 -- doesn't flip between helping and not helping every frame.
 local function teamRoll(F, key, allyPn)
@@ -909,11 +1007,24 @@ end
 local function applyMatchup(F, target)
 	if not target then return end
 	local kb = math.floor(knowOf(F, target) * 4) -- redo the read when its knowledge of the opponent crosses a step
-	if target.pn ~= F.mPn or kb ~= F.mKnow then
+	local Fe = W.F[target.pn]
+	local k = ekey(target)
+	if Fe and not F.mMet[k] then -- the first time it faces this opponent in the match
+		F.mMet[k] = true
+		if F.lore and Fe.lore and (listHas(F.lore.rivals, Fe.lore.key) or listHas(Fe.lore.rivals, F.lore.key)) then heart(F, 0.10) end
+		local w, l = met(F.def or '', Fe.def or '')
+		if l > w then heart(F, 0.10) elseif w > l + 2 then heart(F, 0.05) end -- a grudge; or the calm of a clear lead
+	end
+	if target.pn ~= F.mPn or kb ~= F.mKnow or F.mBand ~= F.mBandP then
 		local A
-		F.P, F.mTag, A = matchup(F, W.F[target.pn], target)
+		F.P, F.mTag, A = matchup(F, Fe, target)
 		F.A = A or {}
-		F.mPn, F.mKnow = target.pn, kb
+		F.mPn, F.mKnow, F.mBandP = target.pn, kb, F.mBand
+		if F.mBand == 1 then
+			F.P.agg, F.P.super = F.P.agg + 0.10, F.P.super + 0.10
+		elseif F.mBand == -1 then
+			F.P.guard, F.P.agg = F.P.guard + 0.08, math.max(0, F.P.agg - 0.08)
+		end
 	end
 end
 
@@ -1619,10 +1730,25 @@ local function shortName(Fx, s)
 end
 
 -- A line for the moment two fighters meet, from what they are to each other. Nothing for strangers.
+local function pick(list) return type(list) == 'table' and #list > 0 and list[math.random(#list)] or nil end
+
 local function banterLine(F, s, e)
 	local Fe = W.F[e.pn]
-	if not (F.lore and Fe and Fe.lore) then return nil end
-	local k, nm = knowOf(F, e), shortName(Fe, e)
+	if not Fe then return nil end
+	local nm = shortName(Fe, e)
+	local key = Fe.lore and Fe.lore.key
+	-- the character's own words for this opponent (woo.json lines.rival / lines.partner)
+	local own = F.lines and key and (pick(F.lines.rival and F.lines.rival[key]) or pick(F.lines.partner and F.lines.partner[key]))
+	if own then return own end
+	-- a history between them: three rounds or more on the record
+	local w, l = met(F.def or '', Fe.def or '')
+	if w + l >= 3 and (not (F.lore and Fe.lore) or rnd() < 0.5) then
+		if l > w then return string.format('%s. %d-%d to you. Not after today.', nm, l, w) end
+		if w > l then return string.format('%s again? %d-%d. You never learn.', nm, w, l) end
+		return string.format('%s. %d-%d. This one decides it.', nm, w, l)
+	end
+	if not (F.lore and Fe.lore) then return pick(F.lines and F.lines.intro) end
+	local k = knowOf(F, e)
 	if F.lore.key == Fe.lore.key then return 'Same face. Same moves. Prove which of us is real.' end
 	if listHas(F.lore.rivals, Fe.lore.key) or listHas(Fe.lore.rivals, F.lore.key) then
 		if F.traits.proud then return nm .. '. I will not lose to you again.' end
@@ -1647,7 +1773,9 @@ local function openingBanter(S, now)
 				local key = pn .. '>' .. ekey(e)
 				if e.side ~= s.side and e.alive and not e.standby and not W.spoke[key] and not (W.cap[s.side] and now < W.cap[s.side].untilT) then
 					local k = knowOf(F, e)
-					if k >= 0.5 and rnd() < (k >= 0.9 and 0.95 or 0.5) then
+					local w, l = met(F.def or '', ekey(e))
+					local told = w + l >= 3 or (F.lines and F.lines.intro ~= nil) -- a history, or words of its own
+					if (k >= 0.5 or told) and rnd() < ((k >= 0.9 or told) and 0.95 or 0.5) then
 						local line = banterLine(F, s, e)
 						if line then
 							W.spoke[key] = true
@@ -1656,6 +1784,56 @@ local function openingBanter(S, now)
 					end
 				end
 			end
+		end
+	end
+end
+
+-- Morale through the fight: taking damage costs it, landing damage and a fallen enemy raise it, a fallen
+-- teammate costs it; it drifts back to level. Crossing into fired up or rattled is called out once.
+local function moraleTick(F, s, S, now)
+	if F.mLife and s.life < F.mLife then heart(F, -2.0 * (F.mLife - s.life) / math.max(1, s.lifeMax)) end
+	F.mLife = s.life
+	for pn2, s2 in pairs(S) do
+		if pn2 ~= s.pn then
+			local prev = F.mSeen[pn2]
+			if not prev then
+				F.mSeen[pn2] = {life = s2.life, alive = s2.alive}
+			else
+				if s2.side ~= s.side and s2.life < prev.life and s.mtype == 'A' and math.abs(s2.x - s.x) < 160 then
+					heart(F, 1.6 * (prev.life - s2.life) / math.max(1, s2.lifeMax)) -- its own hit landed
+				end
+				if prev.alive and not s2.alive then heart(F, s2.side == s.side and -0.25 or 0.25, s2.side == s.side) end
+				prev.life, prev.alive = s2.life, s2.alive
+			end
+		end
+	end
+	F.morale = F.morale * 0.9994 -- halves in about 20 s: a third of a life bar lost in one exchange rattles
+	F.mHi, F.mLo = math.max(F.mHi or 0, F.morale), math.min(F.mLo or 0, F.morale)
+	local band = F.morale >= 0.6 and 1 or (F.morale <= -0.6 and -1 or 0)
+	if band ~= F.mBand then
+		F.mBand = band
+		if band ~= 0 and now >= (F.mSayAt or 0) then
+			F.mSayAt = now + 900
+			F.momN[band == 1 and 'FIRED' or 'RATTLED'] = (F.momN[band == 1 and 'FIRED' or 'RATTLED'] or 0) + 1
+			if not (W.cap[s.side] and now < W.cap[s.side].untilT) then
+				say(s, shortName(F, s) .. (band == 1 and ' is fired up!' or ' is rattled.'), 120)
+			end
+		end
+	end
+end
+
+-- The resonance of each side is called out once a round, when the opening lines are over.
+local function announceResonance(S, now)
+	W.resSaid = W.resSaid or {}
+	for side = 1, 2 do
+		if W.resSaid[side] ~= W.round and not (W.cap[side] and now < W.cap[side].untilT) then
+			local best, bs
+			for pn, F in pairs(W.F) do
+				local s = S[pn]
+				if s and s.side == side and (F.res or 0) > 0 and (not best or F.res > best.res) then best, bs = F, s end
+			end
+			W.resSaid[side] = W.round
+			if best then say(bs, string.format('RESONANCE: %s +%d%%', best.resWhy, math.floor(best.res * 100 + 0.5)), 200) end
 		end
 	end
 end
@@ -1736,6 +1914,22 @@ end
 
 -- ------------------------------------------------------------------ round log
 local function summary(S)
+	-- the record between two fighters: a 1v1 round with a winner
+	local n, a, b = 0, nil, nil
+	for pn, F in pairs(W.F) do
+		n = n + 1
+		if S[pn] and player(pn) then
+			if win() then a = F.def elseif lose() then b = F.def end
+		end
+	end
+	if n == 2 and a and b and RIVALRY_PATH ~= 'off' then
+		recordAdd(a, b, 1)
+		local f = io.open(RIVALRY_PATH, 'a')
+		if f then
+			f:write(a .. '\t' .. b .. '\t1\n')
+			f:close()
+		end
+	end
 	if (W.profN or 0) > 0 then
 		log(string.format('perf brain avg=%.3f ms max=%.2f ms, in the fight %.2f ms (tick %d), over %d ticks', 1000 * W.profT / W.profN,
 			1000 * W.profMax, 1000 * (W.profMaxF or 0), W.profMaxAt or 0, W.profN))
@@ -1757,6 +1951,11 @@ local function summary(S)
 				if s2.side ~= s.side then F.lastDom = math.max(F.lastDom, s2.life / math.max(1, s2.lifeMax)) end
 			end
 		end
+		F.lastResult = result
+		if result == 'win' and F.lines and s and s.name then
+			local line = pick(F.lines.win)
+			if line then say(s, shortName(F, s) .. ': ' .. line, 240) end
+		end
 		local learned = (F.mode == 'overmind' or F.mode == 'pilot') and learnRound(F, lost) or ''
 		log(string.format('round %d end P%d %s mode=%s life=%d tries=%d came_out=%d landed=%d guards=%d banned=%d result=%s',
 			W.round, pn, F.def or '?', F.mode, s and s.life or -1, F.tries, F.cameOut or 0, F.landed, F.guards, banned, result))
@@ -1768,7 +1967,9 @@ local function summary(S)
 		local mp = {}
 		for k, v in pairs(F.momN or {}) do table.insert(mp, k .. '=' .. v) end
 		table.sort(mp)
-		log(string.format('identity P%d matchup=%s moments: %s', pn, (F.mTag and F.mTag ~= '') and F.mTag or '-', table.concat(mp, ' ')))
+		log(string.format('identity P%d matchup=%s morale=%+.2f..%+.2f moments: %s', pn, (F.mTag and F.mTag ~= '') and F.mTag or '-',
+			F.mLo or 0, F.mHi or 0, table.concat(mp, ' ')))
+		F.mHi, F.mLo = nil, nil
 		F.momN = {}
 		F.actTicks, F.moved = 0, 0
 		if W.verbose then
@@ -1875,9 +2076,16 @@ local function step()
 			for pn2, F2 in pairs(W.F) do
 				if S[pn2] and S[pn2].side ~= S[pn].side then gap = math.max(gap, (F2.tier or 3) - F.tier) end
 			end
-			applyRound(F, S[pn], newRound, gap)
-			F.applied, F.scaledRound = rn, rn
+			local res, resWhy = 0, ''
+			if F.mode ~= 'off' then res, resWhy = resonance(F, S[pn], S) end
+			applyRound(F, S[pn], newRound, gap, res)
+			F.applied, F.scaledRound, F.res, F.resWhy = rn, rn, res, resWhy
 			if newRound then
+				-- morale carries half of itself into the next round; the winner comes back confident, the loser
+				-- shaken, unless it is proud: then it comes back angry
+				F.morale = clamp(F.morale * 0.5 + (F.lastResult == 'win' and 0.15 or F.lastResult == 'loss' and (F.traits.proud and 0.10 or -0.10) or 0), -1, 1)
+				F.mLife, F.mSeen, F.mBand = nil, {}, 0
+				if res > 0 then log(string.format('resonance P%d +%d%% %s', pn, math.floor(res * 100 + 0.5), resWhy)) end
 				F.ban, F.macro, F.pend, F.plan = {}, nil, nil, nil -- stats carry over: learning lasts the match
 				F.tries, F.landed, F.guards, F.cameOut = 0, 0, 0, 0
 				local costs = {}
@@ -1975,6 +2183,7 @@ local function step()
 	end
 
 	if rs == 2 and W.fightStart and now == W.fightStart + 30 and W.enabled then openingBanter(S, now) end
+	if rs == 2 and W.fightStart and W.enabled and now >= W.fightStart + 90 and now <= W.fightStart + 900 then announceResonance(S, now) end
 
 	local boards = {}
 	for pn, F in pairs(W.F) do
@@ -1986,6 +2195,7 @@ local function step()
 			boards[s.side] = boards[s.side] or teamBoard(S, s.side)
 			player(pn)
 			observe(F, s, boards[s.side])
+			moraleTick(F, s, S, now)
 			gatePower(F, s, boards[s.side], now)
 			clutch(F, s, S)
 			superWatch(F, s, boards[s.side], now)
@@ -2053,29 +2263,68 @@ local function pauseRelease()
 	end
 end
 
+-- Hand every fighter back to its own AI and its own meter: after an error, and while another director owns the fight.
+local function standDown()
+	for pn = 1, 8 do
+		if player(pn) and not isHelper() then
+			mapSet('_woo_on', 0); mapSet('_woo_keys', 0)
+			local F = W.F[pn]
+			if F then
+				pcall(releasePower, F, {power = power(), powerMax = powerMax()}) -- meter the finisher gate was holding back
+				if F.mode ~= 'off' and F.eligible then setAILevel(F.T.ai) end
+				if getRemapInput(pn) == DEAD_INPUT_SLOT then remapInput(pn, W.remap0[pn] or pn) end
+				F.bursting, F.applied = false, -1
+			end
+		end
+	end
+end
+
+-- After an error the brain sits out the rest of the round but still writes the round results (the test
+-- tools and the next round's second wind read them), then starts over with fresh fighters.
+local function safeTick()
+	if not player(1) then return end
+	local mn, rn, rs = matchNo(), roundNo(), roundState()
+	if mn ~= W.errMatch then W.errN = 0 end
+	if (rn ~= W.errRound or mn ~= W.errMatch) and W.errN < 3 then
+		W.err, W.F, W.hist, W.cap, W.round, W.lastTick, W.prog = nil, {}, {}, {}, -1, -1, nil
+		log('brain back on (round ' .. rn .. ')')
+		return
+	end
+	if rs >= 4 and not W.logged then
+		W.logged = true
+		local S = {}
+		for pn = 1, 8 do S[pn] = snap(pn) end
+		summary(S)
+	end
+end
+
 hook.add('loop', 'woo_brain', function()
 	if paused() then pauseRelease() return end
-	if W.err then return end
+	if W.director then -- another director (Clash Watch) owns every fighter: one controller per fighter per tick
+		if not W.stoodDown then
+			W.stoodDown = true
+			pcall(standDown)
+			log('standing down for the ' .. tostring(W.director) .. ' director')
+		end
+		return
+	elseif W.stoodDown then
+		-- the fighters keep their brains: the tier scaling of this round is already in their multipliers
+		-- (woo_brain.zss applies it once per round), a rebuilt fighter would have it applied twice
+		W.stoodDown, W.lastTick, W.prog = false, -1, nil
+		log('director released the fighters: brain back on')
+	end
+	if W.err then pcall(safeTick) return end
 	local t0 = os.clock()
 	local ok, e = pcall(step)
 	local dt = os.clock() - t0 -- brain cost per tick, logged per round (perf line)
 	if W.fightStart and dt > (W.profMaxF or 0) then W.profMaxF, W.profMaxAt = dt, gameTime() - W.fightStart end -- fight ticks only
 	W.profT, W.profN, W.profMax = (W.profT or 0) + dt, (W.profN or 0) + 1, math.max(W.profMax or 0, dt)
 	if not ok then
-		W.err = tostring(e)
-		log('ERROR (brain off; fighters handed back to their own AI): ' .. W.err)
-		for pn = 1, 8 do
-			if player(pn) then
-				mapSet('_woo_on', 0); mapSet('_woo_keys', 0)
-				local F = W.F[pn]
-				if F and F.mode == 'pilot' and F.eligible then setAILevel(F.T.ai) end
-				if F and F.bursting then
-					setAILevel(F.T.ai)
-					remapInput(pn, W.remap0[pn] or pn)
-					F.bursting = false
-				end
-			end
-		end
+		W.err, W.errN = tostring(e), (W.errN or 0) + 1
+		W.errRound, W.errMatch = roundNo(), matchNo()
+		log(string.format('ERROR %d (brain off %s; fighters handed back to their own AI): %s', W.errN,
+			W.errN < 3 and 'until the next round' or 'until the next match', W.err))
+		pcall(standDown)
 	end
 end)
 
@@ -2087,5 +2336,6 @@ addHotkey('F8', false, false, false, true, false, [[
 	for pn, F in pairs(woo_brain.F) do F.applied = -1 end
 ]])
 
-math.randomseed(os.time())
-log('woo_brain ' .. VERSION .. ' (BETA) loaded (enabled=' .. tostring(W.enabled) .. ')')
+W.seed = tonumber(getCommandLineValue('-woo.seed') or '') or os.time()
+math.randomseed(W.seed)
+log('woo_brain ' .. VERSION .. ' (BETA) loaded (enabled=' .. tostring(W.enabled) .. ', seed=' .. W.seed .. ')')

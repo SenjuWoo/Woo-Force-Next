@@ -13,6 +13,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -46,7 +47,16 @@ ap.add_argument("--visible", action="store_true", help="leave sound on and the w
 ap.add_argument("--box", default="", help="sandbox folder name (default: the log's stem)")
 ap.add_argument("--tmode1", default="", help="side 1 team mode: 0 single, 1 simul, 2 turns, 3 tag")
 ap.add_argument("--tmode2", default="", help="side 2 team mode")
+ap.add_argument("--seed", default="", help="seed the brain's and the clash director's dice (-woo.seed)")
+ap.add_argument("--clash", action="store_true", help="play the match in Clash Watch (-woo.clash 1)")
+ap.add_argument("--keep-rivalry", action="store_true",
+                help="keep the sandbox's record between fighters from earlier runs (default: start with none)")
+ap.add_argument("--expect-recovery", action="store_true",
+                help="the brain must throw once and come back (tests/fixtures/brain_fault.lua)")
 a = ap.parse_args()
+for stream in (sys.stdout, sys.stderr):
+    if hasattr(stream, "reconfigure"):
+        stream.reconfigure(encoding="utf-8", errors="replace")
 if not a.p1 or not a.p2:
     ap.error("--p1 and --p2 are required")
 
@@ -68,21 +78,34 @@ cfg = (ROOT / "save" / "config.ini").read_text(encoding="utf-8")
 legacy_turns = re.search(r"(?m)^TurnsLoading\s*=\s*0\s*(?:;.*)?$", cfg)
 result_players = [i for i, _ in players if i <= 2 or not
                   (legacy_turns and getattr(a, f"tmode{2 - i % 2}") == "2")]
-cfg = re.sub(r"(?m)^Motif\s*=.*$", f"Motif = {rel}/motif/system.def", cfg)
+missing = []
+
+
+def setting(key, value):
+    """Set one config.ini key; a key that is not there is an error, not a silent no-op."""
+    global cfg
+    cfg, n = re.subn(rf"(?m)^{key}\s*=.*$", lambda _: f"{key} = {value}", cfg)
+    if n != 1:
+        missing.append(f"{key} ({n} lines)")
+
+
+setting("Motif", f"{rel}/motif/system.def")
 if a.module:
-    cfg = re.sub(r"(?m)^Modules\s*=.*$", lambda _: f"Modules = {a.module}", cfg)
+    setting("Modules", a.module)
 # tests are independent of the player's display settings (crop boxes assume 1920x1080)
-cfg = re.sub(r"(?m)^GameWidth\s*=.*$", "GameWidth = 1920", cfg)
-cfg = re.sub(r"(?m)^GameHeight\s*=.*$", "GameHeight = 1080", cfg)
-cfg = re.sub(r"(?m)^Framerate\s*=.*$", "Framerate = 60", cfg)
-cfg = re.sub(r"(?m)^Fullscreen\s*=.*$", "Fullscreen = 0", cfg)
-cfg = re.sub(r"(?m)^ScreenshotFolder\s*=.*$", f"ScreenshotFolder = {rel}/shots/", cfg)
+setting("GameWidth", 1920)
+setting("GameHeight", 1080)
+setting("Framerate", 60)
+setting("Fullscreen", 0)
+setting("ScreenshotFolder", f"{rel}/shots/")
 if not (a.shot or a.shot1 or a.visible):
     # log-only runs: a small window in the corner instead of a 1920x1080 one over the user's desktop
     # (screenshots read the window size, image.go captureScreen, so those keep the full window)
-    cfg = re.sub(r"(?m)^WindowWidth\s*=.*$", "WindowWidth = 384", cfg)
-    cfg = re.sub(r"(?m)^WindowHeight\s*=.*$", "WindowHeight = 216", cfg)
-    cfg = re.sub(r"(?m)^WindowCentered\s*=.*$", "WindowCentered = 0", cfg)
+    setting("WindowWidth", 384)
+    setting("WindowHeight", 216)
+    setting("WindowCentered", 0)
+if missing:
+    raise SystemExit("save/config.ini lacks the keys this test must set: " + ", ".join(missing))
 (TEST / "config.ini").write_text(cfg, encoding="utf-8")
 
 log = ROOT / a.log
@@ -92,9 +115,16 @@ stats.unlink(missing_ok=True)
 # Each sample starts from the player's baseline and learns only inside its own sandbox.
 learned = ROOT / "woo/roster/gate_learned.tsv"
 (TEST / "gate_learned.tsv").write_bytes(learned.read_bytes() if learned.exists() else b"")
+# The record between fighters changes how they fight: a sample starts with none unless asked to keep it.
+if not a.keep_rivalry:
+    (TEST / "rivalry.tsv").unlink(missing_ok=True)
 args = [str(ROOT / "Ikemen_GO.exe"), "-config", f"{rel}/config.ini", "-loadmotif",
         "-s", a.stage, "-rounds", a.rounds, "-log", f"{rel}/last_match.txt", "-windowed",
-        "-woo.learned", f"{rel}/gate_learned.tsv"]
+        "-woo.learned", f"{rel}/gate_learned.tsv", "-woo.rivalry", f"{rel}/rivalry.tsv"]
+if a.seed:
+    args += ["-woo.seed", a.seed]
+if a.clash:
+    args += ["-woo.clash", "1"]
 if not a.visible:
     args.append("-nosound")
 for i, p in players:
@@ -133,7 +163,7 @@ t0 = time.time()
 # don't take focus from whatever the user is doing (SDL 2.0.22+ hint, read from the environment)
 env = winpark.no_focus_env()
 proc = subprocess.Popen(args, cwd=ROOT, stderr=subprocess.PIPE, env=env)
-panic = []
+panic, tail = [], []
 if not a.visible:
     winpark.park(proc)  # off the user's desktop; renders and screenshots as usual
 
@@ -141,6 +171,8 @@ if not a.visible:
 def watch():
     for raw in proc.stderr:
         ln = raw.decode("utf-8", "replace").rstrip()
+        tail.append(ln)
+        del tail[:-12]  # what the engine said last, for a failure that is not a Lua panic
         if ln.startswith("Panic:") or panic and not ln.startswith(("Go stack", "goroutine")):
             panic.append(ln)
         if panic and ln.startswith(("Go stack", "goroutine")):
@@ -186,10 +218,18 @@ for p in sorted((ROOT / "save" / "logs").glob("*.log")):
         print("ENGINE ERROR LOG:", p)
         print(p.read_text(encoding="utf-8", errors="replace")[:1500])
 if panic or proc.returncode != 0 or status != "exit 0":
+    if not panic and tail:
+        print("ENGINE STDERR (last lines):", " | ".join(x for x in tail if x)[:1200])
     raise SystemExit(1)
 try:
-    if "ERROR (brain off;" in text:
-        raise ValueError("brain disabled itself after a runtime error")
+    faults = len(re.findall(r" ERROR \d+ \(brain off ", text))
+    if a.expect_recovery:
+        if faults != 1 or "brain back on (round " not in text:
+            raise ValueError(f"expected one brain error and a recovery, saw {faults} error(s)")
+    elif faults or "ERROR (brain off;" in text:
+        raise ValueError("the brain threw a runtime error")
+    if " CLASH ERROR " in text:
+        raise ValueError("the clash director threw a runtime error")
     # A bounded loader test may intentionally stop before any round completes.
     bounded = bool(a.endafter) and all(re.search(rf"loadcheck ok P{i} ", text) for i in result_players)
     if bounded:
