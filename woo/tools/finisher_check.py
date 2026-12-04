@@ -9,7 +9,6 @@ Also prints when supers happen (histogram of the enemy's life share). Old logs i
 usage: python finisher_check.py [--n 12] [--seed 21] [--team 1]    log: woo/logs/fin/<i>.log
 """
 import argparse
-import csv
 import random
 import re
 import subprocess
@@ -18,6 +17,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import woolib
 from match_results import checked_result
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,8 +28,7 @@ ap.add_argument("--team", type=int, default=1)
 ap.add_argument("--pairs", default="", help='forced matches "A.def|B.def;C.def|D.def" before the random ones')
 a = ap.parse_args()
 
-rows = [r for r in csv.DictReader(open(ROOT / "woo" / "roster" / "summary.csv", encoding="utf-8"))
-        if r.get("display") != "FAILED" and r.get("ai") != "none"]
+rows = [r for r in woolib.load_summary(ROOT) if r.get("ai") != "none"]
 rng = random.Random(a.seed)
 forced = [p.split("|") for p in a.pairs.split(";") if p]
 for old in (ROOT / "woo" / "logs" / "fin").glob("*.log"):  # a shorter run must not score the previous run's leftovers
@@ -43,7 +42,7 @@ def run(i):
     picks = jobs[i]
     log = f"woo/logs/fin/{i}.log"
     lp = ROOT / log
-    lp.parent.mkdir(exist_ok=True)
+    lp.parent.mkdir(parents=True, exist_ok=True)
     lp.unlink(missing_ok=True)
     args = [sys.executable, str(ROOT / "woo" / "tools" / "run_match.py"), "--rounds", "2", "--speed", "4", "--timeout", "420",
             "--log", log, "--box", "fin" + threading.current_thread().name.rsplit("_", 1)[-1]]
@@ -56,7 +55,10 @@ def run(i):
 bad, total, hist, vetoes, tail, errors = [], 0, {}, [], [], []
 # states the brain found need no meter (entered with < 100 power, or leaked twice): not supers, not gated
 learned = ROOT / "woo" / "roster" / "gate_learned.tsv"
-free = set()
+free = set()  # the baseline frees, read once (each match learns in its own sandbox, never into this file)
+if learned.exists():
+    free = {tuple(ln.split("\t")[::2]) for ln in learned.read_text(encoding="utf-8").splitlines()
+            if ln.count("\t") == 2 and ln.split("\t")[1] == "free"}
 with ThreadPoolExecutor(2) as ex:
     for picks, text in ex.map(run, range(len(jobs))):
         names = " vs ".join(Path(p["def"]).parent.name for p in picks)
@@ -64,13 +66,11 @@ with ThreadPoolExecutor(2) as ex:
         if not text.strip():
             raise RuntimeError(f"{names}: missing brain log")
         errors.extend(errs)
+        match_free = set(re.findall(r'super FREE P\d+ (\S.*?) st=(\d+) ', text))  # freed in this match
         sup = re.findall(r'super P(\d+) (\S.*?) st=(\d+) "(.*?)" cost=(\d+) atk=(\d) foe_low=(\d+)% need=(\d+)% self=(\d+)% allies=(\d+).*? shut=(\w+)/', text)
         for pn, d, st, name, cost, atk, foe, need, me, allies, shut in sup:
-            if learned.exists():  # baseline frees; new per-match frees are checked in that match's log below
-                free.update(tuple(ln.split("	")[::2]) for ln in learned.read_text(encoding="utf-8").splitlines()
-                            if ln.count("	") == 2 and ln.split("	")[1] == "free")
             # cheap flash moves, buffs/summons, meter-free moves, big supers freed for this match (cancel loop)
-            if int(cost) < 1000 or atk != "1" or (d, st) in free or (d, st) in set(re.findall(r'super FREE P\d+ (\S.*?) st=(\d+) ', text)):
+            if int(cost) < 1000 or atk != "1" or (d, st) in free or (d, st) in match_free:
                 continue
             total += 1
             b = min(int(foe) // 10 * 10, 100)

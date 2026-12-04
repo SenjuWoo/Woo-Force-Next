@@ -4,7 +4,8 @@ For each pair: a 1-round fight on a fixed 4:3 stage at high speed, one screensho
   portrait   lifebar face pixels: a one-colour silhouette or blank box = broken
   activity   attack ticks and distance moved per fighter (from the brain log): 0/0 = stands still
   engine     a new engine error log = crash
-Writes woo/roster/health_runtime.csv (appends; re-run resumes where it stopped).
+Writes woo/roster/health_runtime.csv (appends; re-run resumes where it stopped). An odd character out is
+paired with the known-good sparring partner, whose result is not recorded. Exits 1 when Ikemen cannot start.
 
 usage: python health_run.py [--only SUBSTR] [--limit N] [--speed 6]
 """
@@ -18,11 +19,14 @@ from pathlib import Path
 
 from PIL import Image
 
+import woolib
+
 ROOT = Path(__file__).resolve().parents[2]
 LOG = ROOT / "woo" / "logs" / "health.log"
 OUT = ROOT / "woo" / "roster" / "health_runtime.csv"
 STAGE = "stages/Amegakure 1.0.def"  # 4:3, so the face boxes below are fixed
 FACE = {1: (258, 20, 378, 135), 2: (1543, 20, 1662, 135)}  # 1920x1080 screenshot
+SPARRING = "chars/Kiryu/Kiryu.def"  # known to load (crash_scan.py, cns_fix.py): partner for an odd one out
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--only", default="")
@@ -47,16 +51,19 @@ def portrait_state(img: Image.Image, box):
     return "ok"
 
 
-rows = [r for r in csv.DictReader(open(ROOT / "woo" / "roster" / "summary.csv", encoding="utf-8"))
-        if r["display"] != "FAILED"]
+def read_csv(path):
+    with open(path, encoding="utf-8", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+rows = woolib.load_summary(ROOT)
 defs = [r["def"] for r in rows if a.only.lower() in r["def"].lower()]
 done = set()
 if OUT.exists():
-    done = {r["def"] for r in csv.DictReader(open(OUT, encoding="utf-8"))}
+    done = {r["def"] for r in read_csv(OUT)}
 crashes = set()  # known load crashers (crash_scan.py): a pair with one only tells us that again
 if (ROOT / "woo" / "roster" / "crash_scan.csv").exists():
-    crashes = {r["def"] for r in csv.DictReader(open(ROOT / "woo" / "roster" / "crash_scan.csv", encoding="utf-8"))
-               if r["status"] != "ok"}
+    crashes = {r["def"] for r in read_csv(ROOT / "woo" / "roster" / "crash_scan.csv") if r["status"] != "ok"}
 todo = [d for d in defs if d not in done and d not in crashes]
 if a.limit:
     todo = todo[:a.limit]
@@ -66,11 +73,12 @@ w = csv.writer(out)
 if new_file:
     w.writerow(["def", "slot", "opponent", "portrait", "attack_ticks", "moved", "life_end", "engine_error"])
 
-env_fails, i = 0, 0
+env_fails, i, gave_up = 0, 0, False
 while i < len(todo):
     pair = todo[i:i + 2]
-    if len(pair) == 1:
-        pair.append(defs[0])
+    filler = len(pair) == 1
+    if filler:
+        pair.append(SPARRING)
     start = LOG.stat().st_size if LOG.exists() else 0
     t0 = time.time()
     SHOTS = ROOT / "woo" / "test" / "health" / "shots"
@@ -78,9 +86,11 @@ while i < len(todo):
     res = subprocess.run([sys.executable, str(ROOT / "woo" / "tools" / "run_match.py"), "--p1", pair[0], "--p2", pair[1],
                     "--stage", STAGE, "--rounds", "1", "--speed", a.speed, "--time", "30", "--shot1",
                     "--timeout", "120", "--log", "woo/logs/health.log"], cwd=ROOT, capture_output=True)
-    with open(LOG, "rb") as f:
-        f.seek(start)
-        text = f.read().decode("utf-8", "replace")
+    text = ""
+    if LOG.exists():
+        with open(LOG, "rb") as f:
+            f.seek(start)
+            text = f.read().decode("utf-8", "replace")
     act = {}
     for m in re.finditer(r"activity P(\d) act=(\d+) moved=(\d+) life=(-?\d+)", text):
         act[int(m.group(1))] = (int(m.group(2)), int(m.group(3)), int(m.group(4)))
@@ -88,9 +98,17 @@ while i < len(todo):
     # GL/window creation failed (display asleep, session ending): not the characters' fault, retry
     if b"glActiveTexture" in res.stdout or b"Loading module" not in res.stdout:
         env_fails += 1
-        print(f"env failure, retry {env_fails}", flush=True)
+        head = (res.stdout + res.stderr).decode("utf-8", "replace").strip().splitlines()[:6]
+        print(f"env failure (run_match exit {res.returncode}), retry {env_fails}:", flush=True)
+        for ln in head:
+            print("   ", ln[:200], flush=True)
+        if res.returncode == 2 and b"usage:" in res.stderr:  # a bad run_match argument: retrying cannot help
+            print("run_match rejected its arguments. Stopping.", flush=True)
+            gave_up = True
+            break
         if env_fails >= 6:
             print("Ikemen cannot start (GL/window). Stopping; rerun to resume.", flush=True)
+            gave_up = True
             break
         time.sleep(10 * env_fails)
         continue
@@ -99,13 +117,13 @@ while i < len(todo):
     shots = sorted(set(SHOTS.glob("*.png")) - shots_before)
     faces = {1: "noshot", 2: "noshot"}
     if shots:
-        img = Image.open(shots[-1])
-        if img.size == (1920, 1080):
-            faces = {k: portrait_state(img, b) for k, b in FACE.items()}
+        with Image.open(shots[-1]) as img:  # closed before the unlink below (Windows refuses an open file)
+            if img.size == (1920, 1080):
+                faces = {k: portrait_state(img, b) for k, b in FACE.items()}
         for s in shots:
             s.unlink(missing_ok=True)
     for slot, d in ((1, pair[0]), (2, pair[1])):
-        if d in done:
+        if d in done or (filler and slot == 2):  # the sparring partner's result is not this roster's
             continue
         at, mv, lf = act.get(slot, (-1, -1, -1))
         w.writerow([d, slot, pair[2 - slot], faces[slot], at, mv, lf, int(err)])
@@ -114,3 +132,4 @@ while i < len(todo):
     print(f"{pair[0][:40]:40} {faces[1]:6} {act.get(1)} | {pair[1][:40]:40} {faces[2]:6} {act.get(2)} "
           f"{'ENGINE ERROR ' if err else ''}({time.time() - t0:.0f}s)", flush=True)
 out.close()
+sys.exit(1 if gave_up else 0)

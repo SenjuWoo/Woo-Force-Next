@@ -4,7 +4,8 @@ Watch mode and Random picks give each fighter a random palette slot (main.lua f_
 character can look fine on pal 1 and be broken on pal 7. color_scan.py only ever shot the default slot.
 
 usage: python pal_sheet.py "chars_fix/Senju_Tsunade/Senju_Tsunade.def" [--pals 1-10] [--tick 20]
-Output: woo/test/palsheet/<name>.png (one tile per slot, slot number in the corner).
+Output: woo/test/palsheet/<name>.png (one tile per slot, slot number in the corner). A slot whose match
+fails gets a "FAILED" tile and the run exits 1.
 """
 import argparse
 import queue
@@ -32,6 +33,7 @@ for part in a.pals.split(","):  # "1-10", "1,3", "1,4-6"
     pals += range(int(lo), int(hi or lo) + 1)
 name = Path(a.def_path).stem
 OUT.mkdir(parents=True, exist_ok=True)
+FAILED = []
 slots = queue.Queue()
 for k in range(a.jobs):
     slots.put(k)
@@ -44,14 +46,19 @@ def shoot(pal):
         shots = ROOT / "woo" / "test" / box / "shots"
         for f in shots.glob("*.png"):
             f.unlink()
-        subprocess.run([sys.executable, str(ROOT / "woo/tools/run_match.py"), "--p1", a.def_path, "--p2", a.foe,
-                        "--pal1", str(pal), "--shot1", a.tick, "--endafter", str(int(a.tick) + 40),
-                        "--log", f"woo/logs/{box}.log", "--timeout", "150"],
-                       cwd=ROOT, capture_output=True, text=True, check=True)
+        try:
+            subprocess.run([sys.executable, str(ROOT / "woo/tools/run_match.py"), "--p1", a.def_path, "--p2", a.foe,
+                            "--pal1", str(pal), "--shot1", a.tick, "--endafter", str(int(a.tick) + 40),
+                            "--log", f"woo/logs/{box}.log", "--timeout", "150"],
+                           cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+        except subprocess.CalledProcessError as ex:  # one crashing slot must not abort the sheet
+            FAILED.append(f"pal {pal}: run_match exit {ex.returncode}")
+            return pal, None
         png = sorted(shots.glob("*.png"))
         if not png:
             return pal, None
-        im = Image.open(png[-1]).convert("RGB")
+        with Image.open(png[-1]) as shot:
+            im = shot.convert("RGB")
         return pal, im.crop(tuple(int(v) for v in a.crop.split(","))).resize((360, 360))
     finally:
         slots.put(k)
@@ -72,3 +79,6 @@ for i, (pal, im) in enumerate(res):
 dst = OUT / f"{name}.png"
 sheet.save(dst)
 print("wrote", dst)
+for f in FAILED:
+    print("  FAILED", f)
+sys.exit(1 if FAILED else 0)

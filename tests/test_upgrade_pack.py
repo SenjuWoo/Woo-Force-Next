@@ -27,6 +27,8 @@ class UpgradePack(unittest.TestCase):
             "data/woo_brain.zss": b"; bridge\r\n",
             "woo/tools/run_match.py": b"print('runner')\n",
             "woo/tools/select_shot.lua": b"print('shot')\r\n",
+            "tests/fixtures/timeout_result.lua": b"-- regression module\n",
+            "tests/fixtures/notes.txt": b"not a module\n",
             "requirements.txt": b"Pillow\n",
             "LICENSE": b"MIT license fixture\n",
             "save/config.ini": b"personal settings\n",
@@ -62,6 +64,7 @@ class UpgradePack(unittest.TestCase):
             "data/woo_brain.zss": self.files["data/woo_brain.zss"],
             "woo/tools/run_match.py": self.files["woo/tools/run_match.py"],
             "woo/tools/select_shot.lua": self.files["woo/tools/select_shot.lua"],
+            "tests/fixtures/timeout_result.lua": self.files["tests/fixtures/timeout_result.lua"],
             "woo/tools/requirements.txt": self.files["requirements.txt"],
             "woo/LICENSE.txt": self.files["LICENSE"],
         }

@@ -14,7 +14,7 @@ These instructions describe beta.2. Its [upgrade ZIP](../../../releases/tag/v0.9
 - Windows 10 or 11. Only Windows 11 has been tested.
 - [Ikemen GO v1.0.0](https://github.com/ikemen-engine/Ikemen-GO/releases/tag/v1.0.0) (the `Ikemen_GO.exe` release). Other versions are untested.
 - Your own characters and stages, listed in `data/select.def` the usual way. They are not part of this project.
-- Python 3.12 for the analyzer and tools: `pip install -r requirements.txt` (Pillow, NumPy). The brain itself needs no Python.
+- Python 3.14 for the analyzer and tools: `pip install -r requirements.txt` (Pillow 13, NumPy 2). The brain itself needs no Python.
 
 ## Updating the full Woo Force Next game
 

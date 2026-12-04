@@ -15,7 +15,11 @@ usage: python sff1_fix.py [--root DIR] [--from-health] [defs...]
 import argparse
 import csv
 import struct
+import sys
 from pathlib import Path
+
+import woolib
+from woolib import def_files, pcx_decode
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
@@ -29,31 +33,9 @@ FIX = ROOT / "chars_fix"
 MARK = "; woo-overlay: sff1 base palette (woo/tools/sff1_fix.py)"
 
 
-def def_files(raw: bytes):
-    out, on = {}, False
-    for ln in raw.splitlines():
-        s = ln.split(b";", 1)[0].strip()
-        if s.startswith(b"["):
-            on = s.lower().startswith(b"[files]")
-            continue
-        if on and b"=" in s:
-            k, v = s.split(b"=", 1)
-            out.setdefault(k.strip().lower().decode("latin-1"), v.strip().strip(b'"').decode("latin-1"))
-    return out
-
-
 def read_sff1(p: Path):
     b = p.read_bytes()
-    nimg, first = struct.unpack("<II", b[20:28])
-    subs, off = [], first
-    for _ in range(nimg):
-        if not off or off + 32 > len(b):
-            break
-        nxt, ln, ax, ay, grp, img, link, same = struct.unpack("<IIhhHHHB", b[off:off + 19])
-        subs.append({"ax": ax, "ay": ay, "grp": grp, "img": img, "link": link, "same": same,
-                     "comment": b[off + 19:off + 32], "data": b[off + 32:off + 32 + ln]})
-        off = nxt
-    return b[:512], subs
+    return b[:512], woolib.read_sff1(b)
 
 
 def write_sff1(p: Path, header: bytes, subs):
@@ -66,23 +48,6 @@ def write_sff1(p: Path, header: bytes, subs):
         off += 32 + len(s["data"])
     struct.pack_into("<I", out, 24, 512)  # first subfile offset
     p.write_bytes(bytes(out))
-
-
-def pcx_decode(d: bytes):
-    xmin, ymin, xmax, ymax = struct.unpack("<HHHH", d[4:12])
-    bpl = struct.unpack("<H", d[66:68])[0]
-    h = ymax - ymin + 1
-    end = len(d) - 769 if len(d) > 769 and d[-769] == 0x0C else len(d)
-    px, i = bytearray(), 128
-    while len(px) < bpl * h and i < end:
-        c = d[i]
-        i += 1
-        if c >= 0xC0:
-            px += bytes([d[i]]) * (c & 0x3F)
-            i += 1
-        else:
-            px.append(c)
-    return bytearray(px[:bpl * h]), bpl, h
 
 
 def pcx_encode(px: bytes, bpl: int, h: int) -> bytes:
@@ -121,7 +86,8 @@ def fix(def_rel: str, portraits: bool = False) -> str:
     files = def_files(raw)
     sff = defp.parent / files["sprite"]
     header, subs = read_sff1(sff)
-    act = (defp.parent / files.get("pal1", "")).read_bytes()[:768]
+    act_path = defp.parent / files.get("pal1", "")
+    act = act_path.read_bytes()[:768] if files.get("pal1") and act_path.is_file() else b""
     if len(act) < 768:
         return "skip: no pal1 act"
     pcx_pal = b"".join(act[i:i + 3] for i in range(765, -1, -3))  # .act is stored reversed
@@ -150,40 +116,37 @@ def fix(def_rel: str, portraits: bool = False) -> str:
 
     rel_dir = Path(def_rel).parent  # chars/<...>
     out_dir = FIX / Path(*rel_dir.parts[1:])
+    out_def = out_dir / defp.name
+    if out_def.is_file() and not woolib.is_overlay(out_def):
+        return f"skip: chars_fix/{out_def.relative_to(FIX).as_posix()} exists and is not a woo overlay (merge by hand)"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_sff = out_dir / sff.name
     write_sff1(out_sff, header, subs)
-    up = "../" * len(rel_dir.parts)
-    lines, in_files = [MARK], False
-    for ln in raw.decode("latin-1").splitlines():
-        s = ln.strip()
-        if s.startswith("["):
-            in_files = s.lower().startswith("[files]")
-        elif in_files and "=" in s and not s.startswith(";"):
-            k, v = s.split("=", 1)
-            v = v.split(";", 1)[0].strip().strip('"')
-            if k.strip().lower() == "sprite":
-                ln = f"{k.strip()} = {sff.name}"
-            elif v and (defp.parent / v).exists():
-                ln = f"{k.strip()} = {up}{rel_dir.as_posix()}/{v}"
-            # else not in the char folder (e.g. stcommon = common1.cns): keep it, Ikemen finds it in data/
-        lines.append(ln)
-    (out_dir / defp.name).write_text("\r\n".join(lines), encoding="utf-8")
-    return f"fixed {'+'.join(done)} -> chars_fix/{(out_dir / defp.name).relative_to(FIX).as_posix()} ({out_sff.stat().st_size >> 20} MB)"
+    codec = "utf-8"
+    if out_def.is_file():
+        # another tool's overlay (cns copies, cache localcoord, act fixes): change only its sprite line
+        lines, codec = woolib.read_lines(out_def)
+        lines = woolib.set_files_values(lines, {"sprite": sff.name})
+    else:
+        lines = woolib.overlay_lines(defp, def_rel, MARK, values={"sprite": sff.name})
+    woolib.write_lines(out_def, lines, codec)
+    return f"fixed {'+'.join(done)} -> chars_fix/{out_def.relative_to(FIX).as_posix()} ({out_sff.stat().st_size >> 20} MB)"
 
 
 todo = list(a.defs)
 if a.from_health:
-    for r in csv.DictReader(open(ROOT / "woo" / "roster" / "health_static.csv", encoding="utf-8")):
-        if "sff1_linked_base" in r["issues"]:
-            todo.append(r["def"])
+    with open(ROOT / "woo" / "roster" / "health_static.csv", encoding="utf-8", newline="") as fh:
+        todo += [r["def"] for r in csv.DictReader(fh) if "sff1_linked_base" in r["issues"]]
 mismatch = ROOT / "woo" / "roster" / "portrait_palette_mismatch.txt"
 portrait_defs = set()
 if a.portraits and mismatch.exists():
     portrait_defs = {ln.split("	")[0] for ln in mismatch.read_text(encoding="utf-8").splitlines() if ln.strip()}
     todo += sorted(portrait_defs)
+errors = 0
 for d in dict.fromkeys(todo):
     try:
         print(d, "->", fix(d, portraits=d in portrait_defs or a.portraits and not portrait_defs))
     except Exception as ex:
+        errors += 1
         print(d, "-> ERROR", type(ex).__name__, ex)
+sys.exit(1 if errors else 0)

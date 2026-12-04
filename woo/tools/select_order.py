@@ -12,17 +12,22 @@ by their weakest version's tier, versions weakest first. Ties keep the current o
 of the same .def are dropped (each removal frees a random slot).
 
 usage: python select_order.py [--write]     (without --write: report only)
-Run after setup_ikemen.py and roster_analyzer.py (it reads woo/roster/summary.csv and the profiles).
+Prerequisites, in this order: setup_ikemen.py (data/select.def), roster_analyzer.py (woo/roster/summary.csv
+and the profiles) and char_cache.py --measure (woo/roster/char_cache.tsv, the fight heights).
+--write backs the current data/select.def up to woo/rollback/select.def.<time> first. setup_ikemen.py then
+refuses to overwrite the sorted file unless it is run with --force.
 """
 import argparse
 import csv
 import json
 import shutil
+import sys
 import time
 from collections import Counter
 from pathlib import Path
 
 import roster_analyzer  # load_series, slug
+import woolib
 
 ROOT = Path(__file__).resolve().parents[2]
 SEL = ROOT / "data" / "select.def"
@@ -33,16 +38,27 @@ a = ap.parse_args()
 order, _, _ = roster_analyzer.load_series(ROOT)
 rank = {s: i for i, s in enumerate(order)}
 last = rank.get("other anime", len(order))
-cache = {r["def"].lower(): r for r in csv.DictReader(open(ROOT / "woo/roster/char_cache.tsv", encoding="utf-8"),
-                                                    delimiter="\t")}
+for need, how in ((SEL, "setup_ikemen.py"), (ROOT / "woo/roster/summary.csv", "roster_analyzer.py"),
+                  (ROOT / "woo/roster/char_cache.tsv", "char_cache.py --measure")):
+    if not need.is_file():
+        sys.exit(f"{need.relative_to(ROOT).as_posix()} is missing: run python woo/tools/{how} first")
+with open(ROOT / "woo/roster/char_cache.tsv", encoding="utf-8", newline="") as fh:
+    cache = {r["def"].lower(): r for r in csv.DictReader(fh, delimiter="\t")}
 style, part, key = {"fits": set(), "out": set()}, None, None
-for raw_ln in (ROOT / "woo/series.txt").read_text(encoding="utf-8").splitlines():
+for no, raw_ln in enumerate((ROOT / "woo/series.txt").read_text(encoding="utf-8").splitlines(), 1):
     ln = raw_ln.split("#", 1)[0].rstrip()
     if ln.startswith("["):
         part = ln.strip("[] ").lower()
     elif part == "style" and ln.strip():
         if not ln[0].isspace():
+            if "=" not in ln or ln.split("=", 1)[0].strip().lower() not in style:
+                print(f"woo/series.txt:{no}: expected 'fits = ...' or 'out = ...' in [style], skipped: {raw_ln.strip()}",
+                      file=sys.stderr)
+                key = None
+                continue
             key, ln = (x.strip() for x in ln.split("=", 1))
+        if key is None:
+            continue
         style[key.lower()] |= {n.strip().lower() for n in ln.split(",") if n.strip()}
 
 
@@ -60,7 +76,7 @@ def fits_style(d, series):
     if anime:
         return fh <= 85 or bool(r["giant"])
     return 0 < fh <= (85 if series == "pokemon" else 68)
-summ = {r["def"].lower(): r for r in csv.DictReader(open(ROOT / "woo/roster/summary.csv", encoding="utf-8"))}
+summ = {r["def"].lower(): r for r in woolib.load_summary(ROOT)}
 
 raw = SEL.read_bytes().decode("utf-8")
 lines = raw.splitlines()
@@ -122,6 +138,7 @@ for block in (True, False):
           ", ".join(f"{s} {by[s]}" for s in dict.fromkeys(c["series"] for c in cs)))
 if a.write:
     bak = ROOT / "woo" / "rollback" / f"select.def.{time.strftime('%Y-%m-%d_%H%M%S')}"
+    bak.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(SEL, bak)
     nl = "\r\n" if "\r\n" in raw else "\n"
     out = lines[:start] + new_body + lines[end:]

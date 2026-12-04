@@ -8,16 +8,21 @@ Fix (Ikemen side only): chars_fix/<char>/<name>.sff, a copy where the portrait s
 unused palette slot holding a merged palette (act colour where the act defines one, the SFF's own 1,1
 colour elsewhere), plus an overlay def. setup_ikemen.py routes select.def to the overlay.
 
-usage: python sff2_portrait_fix.py --scan            (report only, whole roster)
-       python sff2_portrait_fix.py --fix [defs...]   (defs default to every --scan hit)
+usage: python sff2_portrait_fix.py [--scan]          (report only, whole roster; --scan is the default)
+       python sff2_portrait_fix.py --fix [defs...]   (defs default to every scan hit; an explicit def is
+                                                      fixed only when it reaches --threshold)
+Exits 1 when a character could not be read, so a broken reader is never reported as "0 characters".
 """
 import argparse
-import csv
 import io
 import struct
+import sys
 from pathlib import Path
 
 from PIL import Image
+
+import woolib
+from woolib import def_files
 
 ROOT = Path(__file__).resolve().parents[2]
 FIX = ROOT / "chars_fix"
@@ -28,25 +33,12 @@ PURE = {"chars/Kaien/Kaien.def", "chars/Toguro/Toguro.def", "chars/King Vegeta/K
         "chars/Gyomei V2/Gyomei V2.def", "chars/Brandish/Brandish.def", "chars/Toji/Toji.def"}
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--scan", action="store_true")
+ap.add_argument("--scan", action="store_true", help="report only (the default without --fix)")
 ap.add_argument("--fix", action="store_true")
 ap.add_argument("--threshold", type=float, default=0.3, help="share of portrait pixels turned black")
 ap.add_argument("--pure", action="store_true", help="portrait gets the SFF's own 1,1 palette, no act colours")
 ap.add_argument("defs", nargs="*")
 a = ap.parse_args()
-
-
-def def_files(path: Path):
-    out, on = {}, False
-    for ln in path.read_bytes().decode("latin-1").splitlines():
-        s = ln.split(";", 1)[0].strip()
-        if s.startswith("["):
-            on = s.lower().startswith("[files]")
-            continue
-        if on and "=" in s:
-            k, v = s.split("=", 1)
-            out.setdefault(k.strip().lower(), v.strip().strip('"'))
-    return out
 
 
 def read_v2(b: bytes):
@@ -75,18 +67,12 @@ def sprite_indices(b, h, s):
     base = h["tdo"] if fl & 1 else h["ldo"]
     d = b[base + off + 4:base + off + L]  # 4-byte uncompressed length prefix
     if fmt == 10:
-        return list(Image.open(io.BytesIO(d)).getdata())
+        with Image.open(io.BytesIO(d)) as im:
+            return list(im.get_flattened_data())
     if fmt == 0:
         return list(b[base + off:base + off + L])
     if fmt == 2:
-        px, i = [], 0
-        while i < len(d):
-            c = d[i]; i += 1
-            if c & 0xC0 == 0x40:
-                px += [d[i]] * (c & 0x3F); i += 1
-            else:
-                px.append(c)
-        return px
+        return list(woolib.rle8(d))
     return None
 
 
@@ -162,40 +148,31 @@ def fix(def_rel: str) -> str:
         return f"skip: {old.relative_to(ROOT).as_posix()} is another tool's overlay (merge by hand)"
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / sff.name).write_bytes(bytes(b))
-    up = "../" * len(rel_dir.parts)
-    lines, in_files = [MARK], False
-    for ln in dp.read_bytes().decode("latin-1").splitlines():
-        s = ln.strip()
-        if s.startswith("["):
-            in_files = s.lower().startswith("[files]")
-        elif in_files and "=" in s and not s.startswith(";"):
-            k, v = s.split("=", 1)
-            v = v.split(";", 1)[0].strip().strip('"')
-            if k.strip().lower() == "sprite":
-                ln = f"{k.strip()} = {sff.name}"
-            elif v and (dp.parent / v).exists():
-                ln = f"{k.strip()} = {up}{rel_dir.as_posix()}/{v}"
-        lines.append(ln)
-    (out_dir / dp.name).write_text("\r\n".join(lines), encoding="utf-8")
-    return f"fixed {n} portrait sprite(s) -> palette slot {slot}: chars_fix/{(out_dir / dp.name).relative_to(FIX).as_posix()}"
+    woolib.write_lines(old, woolib.overlay_lines(dp, def_rel, MARK, values={"sprite": sff.name}))
+    return f"fixed {n} portrait sprite(s) -> palette slot {slot}: chars_fix/{old.relative_to(FIX).as_posix()}"
 
 
 defs = a.defs
 if not defs:
-    defs = [r["def"] for r in csv.DictReader(open(ROOT / "woo" / "roster" / "summary.csv", encoding="utf-8"))
-            if r["def"].startswith("chars/")]
-hits = []
+    defs = [r["def"] for r in woolib.load_summary(ROOT) if r["def"].startswith("chars/")]
+hits, errors = [], []
 for d in defs:
     try:
         r = check(d)
-    except Exception as ex:  # unreadable SFF: not this tool's problem
+    except Exception as ex:  # unreadable SFF or a reader bug: counted and shown, never a silent all-clear
         r = None
-        if a.defs:
-            print(d, "-> ERROR", ex)
+        errors.append(f"{d}: {type(ex).__name__}: {ex}")
     if r and r[0] >= a.threshold:
         hits.append(d)
         print(f"{d}: {r[1]}")
+    elif a.defs and a.fix:
+        print(f"{d}: below --threshold {a.threshold} ({r[1] if r and r[1] else 'no partial-recolor portrait'}), not fixed")
 print(f"{len(hits)} character(s) with partial-recolor portraits")
+if errors:
+    print(f"{len(errors)} character(s) could not be checked:")
+    for e in errors[:20]:
+        print("  ERROR", e)
 if a.fix:
     for d in hits:
         print(d, "->", fix(d))
+sys.exit(1 if errors else 0)

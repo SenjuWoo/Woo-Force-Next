@@ -30,6 +30,7 @@ class Version(unittest.TestCase):
         self.assertIn(v.replace("-", "--"), text("README.md"), "README version badge")
         self.assertIn(f"woo_brain {v} (BETA) loaded", text("docs/INSTALL.md"))
         self.assertIn(f"woo_brain {v} (BETA) loaded", text("external/mods/woo_brain.lua").replace("' .. VERSION .. '", v))
+        self.assertIn(f"currently {v}", text("SECURITY.md"), "SECURITY.md supported version")
 
 
 class BetaNotice(unittest.TestCase):
@@ -72,10 +73,21 @@ class Privacy(unittest.TestCase):
             self.assertLess(p.stat().st_size, 2_000_000, f"{rel} is unexpectedly large")
 
 
+class Encoding(unittest.TestCase):
+    BINARY = (".png", ".jpg", ".zip", ".exe", ".sff", ".snd", ".act", ".pcx")
+
+    def test_no_replacement_characters(self):
+        """U+FFFD in a tracked file is text that was decoded with the wrong codec and saved (it cannot be undone
+        later from the file itself): repair it from the source bytes instead."""
+        bad = [p.relative_to(ROOT).as_posix() for p in tracked()
+               if p.suffix.lower() not in self.BINARY and b"\xef\xbf\xbd" in p.read_bytes()]
+        self.assertEqual(bad, [])
+
+
 class Placeholders(unittest.TestCase):
     def test_no_template_tokens_left(self):
         left = [p.relative_to(ROOT).as_posix() for p in tracked()
-                if p.suffix.lower() in (".md", ".txt", ".yml", ".tsv") and re.search(r"@@[A-Z_]+@@|TODO|FIXME", p.read_text(encoding="utf-8", errors="replace"))]
+                if p.suffix.lower() in (".md", ".txt", ".yml", ".tsv") and re.search(r"@@[A-Z_]+@@|\bTODO\b|\bFIXME\b", p.read_text(encoding="utf-8", errors="replace"))]
         self.assertEqual(left, [])
 
 
@@ -97,7 +109,7 @@ class Roster(unittest.TestCase):
     OUT = {"original", "pokemon", "marvel", "dc", "street fighter", "king of fighters", "guilty gear", "skullgirls", "blazblue", "tekken",
            "dead or alive", "tales of", "darkstalkers", "final fantasy", "ben 10", "nintendo", "yakuza", "nier", "devil may cry", "persona",
            "other games", "under night in-birth", "touhou"}
-    ADULT = re.compile(r"nsfw|hentai|sex|nude|naked|ecchi|lewd|porn|xxx|futa|cum|sperm|ahegao|bondage|boob|breast|ntr|uncensor|slut|whore|milf", re.I)
+    ADULT = re.compile(r"nsfw|hentai|sex|nude|naked|ecchi|lewd|porn|xxx|futa|cum\b|sperm|ahegao|bondage|boob|breast|\bntr\b|uncensor|slut|whore|milf", re.I)
 
     def rows(self):
         lines = text("docs/ROSTER.tsv").splitlines()

@@ -11,13 +11,17 @@ recolours) while the reference (pal1, else the SFF base palette) is not.
 --fix (curated JUNK list) comments those palN lines out of the overlay def (chars_fix/<char>/<def>, same overlay mechanism as
 act_orient.py), so the slot does not exist and the random pick can never choose it.
 
+A run limited by --only updates only those characters' rows of the report.
+
 usage: python pal_scan.py [--fix] [--only SUBSTR] [--min 0.02]     report: woo/roster/pal_scan.tsv
 """
 import argparse
-import csv
+import sys
 from pathlib import Path
 
+import woolib
 from sff_read import def_files, v1_body, v2_body
+from woolib import act_colors, is_neon
 
 ROOT = Path(__file__).resolve().parents[2]
 FIX = ROOT / "chars_fix"
@@ -37,15 +41,6 @@ ap.add_argument("--fix", action="store_true", help="apply the curated JUNK list 
 ap.add_argument("--only", default="")
 ap.add_argument("--min", type=float, default=0.02, help="placeholder pixel share that marks a slot as junk")
 a = ap.parse_args()
-
-
-def is_neon(c):  # a flood of these is a debug palette (Gogeta_Blue pal3-5: whole body one neon green)
-    return max(c) >= 200 and min(c) <= 60 and max(c) - min(c) >= 190
-
-
-def act_colors(raw: bytes):
-    raw = raw[:768].ljust(768, b"\0")
-    return [tuple(raw[3 * (255 - k):3 * (255 - k) + 3]) for k in range(256)]  # what Ikemen draws
 
 
 def scan(def_rel: str):
@@ -82,43 +77,46 @@ def fix(def_rel: str, drop: set) -> str:
     rel_dir = Path(def_rel).parent
     out_dir = FIX / Path(*rel_dir.parts[1:])
     old = out_dir / dp.name
-    head = old.read_text(encoding="utf-8", errors="replace") if old.is_file() else ""
-    if not head.startswith("; woo-overlay"):
-        return f"skip: {old.relative_to(ROOT).as_posix()} is another tool's overlay"
-    # edit the existing overlay in place: comment out the junk palN lines (works on cache and act overlays)
+    if not old.is_file():
+        return f"skip: no overlay {old.relative_to(ROOT).as_posix()} (run char_cache.py or act_orient.py first)"
+    if not woolib.is_overlay(old):
+        return f"skip: {old.relative_to(ROOT).as_posix()} is not a woo overlay"
+    # edit the existing overlay in place: comment out the junk palN lines (works on cache and act overlays).
+    # lines_of folds the CR CR LF older versions wrote, so a rerun also repairs that.
     lines = []
-    for ln in head.splitlines():
+    src, codec = woolib.read_lines(old)
+    for ln in src:
         key = ln.split("=", 1)[0].strip().lower() if "=" in ln and not ln.lstrip().startswith(";") else ""
         if key.startswith("pal") and key[3:].isdigit() and int(key[3:]) in drop:
             ln = f";woo: junk palette (placeholder colours on the body) ;{ln}"
         lines.append(ln)
-    old.write_text("\r\n".join(lines), encoding="utf-8")
+    woolib.write_lines(old, lines, codec)
     return "fixed -> " + old.relative_to(ROOT).as_posix()
 
 
-defs = [r["def"] for r in csv.DictReader(open(ROOT / "woo" / "roster" / "summary.csv", encoding="utf-8"))
-        if r["def"].startswith(("chars/", "chars_fix/"))]
+defs = [r["def"] for r in woolib.load_summary(ROOT) if r["def"].startswith(("chars/", "chars_fix/"))]
 defs = ["chars/" + d.split("/", 1)[1] if d.startswith("chars_fix/") else d for d in defs]
 defs = [d for d in defs if a.only.lower() in d.lower()]
-rep = open(ROOT / "woo" / "roster" / "pal_scan.tsv", "w", encoding="utf-8")
-rep.write("def\tpal\tplaceholder_share\tverdict\n")
-hits = 0
+report, errors, hits = [], 0, 0
 for d in defs:
     try:
         res = scan(d)
     except Exception as ex:
+        errors += 1
         print(d, "-> ERROR", type(ex).__name__, ex)
         continue
     junk = {n for n, s in res if s >= a.min}
     for n, s in res:
-        rep.write(f"{d}\tpal{n}\t{s:.3f}\t{'JUNK' if n in junk else 'ok'}\n")
+        report.append(f"{d}\tpal{n}\t{s:.3f}\t{'JUNK' if n in junk else 'ok'}")
     if junk:
         hits += 1
         print(f"{d}: junk {sorted(junk)} of {len(res) + 1} slots (" +
               ", ".join(f"{n}:{s:.0%}" for n, s in res if n in junk) + ")")
-rep.close()
+woolib.merge_report(ROOT / "woo" / "roster" / "pal_scan.tsv", "def\tpal\tplaceholder_share\tverdict", report,
+                    set(defs) if a.only else None)  # a partial run keeps the other rows
 if a.fix:
     for folder, pals in JUNK.items():
         d = f"chars/{folder}/{folder}.def"
         print(folder, "->", fix(d, set(pals)))
 print(f"{hits} character(s) with junk palette slots ({len(defs)} scanned; woo/roster/pal_scan.tsv)")
+sys.exit(1 if errors else 0)

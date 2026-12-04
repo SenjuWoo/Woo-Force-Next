@@ -5,7 +5,7 @@
 
 ## Source regressions (beta.2)
 
-From the project root, run `python -m unittest discover -s tests -v` for repository and Python tool/data regressions. CI also runs `lua5.1 tests/test_brain.lua`, which exercises the actual Lua summary, learning and second-wind functions with KO, time-over, draw and team-result fixtures.
+From the project root, run `python woo/tools/gate.py`. It runs compileall, ruff, `python -m unittest discover -s tests` (repository and Python tool/data regressions), the imaging decoders with deprecation warnings as errors, the `roster_analyzer.py --selftest` and `identity.py` self-checks, a Lua 5.1 syntax check of every tracked `.lua`, and every `tests/test_*.lua` (for example `tests/test_brain.lua`, which exercises the actual Lua summary, learning and second-wind functions with KO, time-over, draw and team-result fixtures). It prints one verdict per check and `GATE: PASS` or `GATE: FAIL`; CI runs the same script. It never starts the engine. Without a Lua 5.1 on PATH or in `.tools/bin`, the Lua checks print `skipped: no Lua on this machine`.
 
 If the game download has generated profiles but no batch CSV, run `python woo/tools/roster_analyzer.py --summary-only` first. It reads selected profiles and writes only the CSV.
 
@@ -31,7 +31,7 @@ They expect the **full install layout** the author uses (engine, a roster, gener
 |---|---|---|
 | `finisher_check.py --n 14` (`--team 2 --n 8` for 2v2) | Every logged super of 1 bar or more starts only when the enemy is under its `need`% of life, or the fighter itself is under about 34%, or a canon partner opened it (a super started with the brain's own gate open after a heal swing is counted as "tail") | 0 violations |
 | `stall_ab.py --n 20 --seed 11 --modes on` | Share of 1-round, infinite-time matches (like Watch mode) that hit the stall breaker | 10% or less; compare with `--modes off` to see whether the brain causes a stall |
-| `ladder.py --matches 60 --jobs 5` | Plays matches across power tiers; reports how often the higher tier wins a round and how often an underdog that lost round 1 comes back | Win rate rises with the tier gap; comebacks exist |
+| `ladder.py --matches 60 --jobs 5` | Plays matches across power tiers; reports how often the higher tier wins a round by tier gap, and each tier's mean Elo | Win rate rises with the tier gap |
 | `ab_test.py` | Brain against each character's own AI in mirror matches, sides alternating | Reports the brain's win rate (not re-run for 0.9.0-beta.1) |
 | `health_scan.py`, `crash_scan.py`, `color_scan.py`, `pal_scan.py`, `pal_judge.py` | Roster health: characters that crash at load, draw as silhouettes or have junk palette slots | Reports only |
 

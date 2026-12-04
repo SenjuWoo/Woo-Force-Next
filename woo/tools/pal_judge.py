@@ -26,6 +26,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from sff_read import def_files, v1_body, v2_body
+from woolib import act_colors
+from woolib import is_neon as neon
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "woo" / "test" / "paljudge"
@@ -39,17 +41,7 @@ ap.add_argument("--render", action="store_true", help="shoot the suspects and ti
 ap.add_argument("--only", default="")
 ap.add_argument("--jobs", type=int, default=4)
 ap.add_argument("--src", default=str(ROOT / "woo" / "roster" / "pal_scan.tsv"))
-ap.add_argument("--def-root", default="chars", help="folder the pal_scan paths point into (originals, not overlays)")
 a = ap.parse_args()
-
-
-def act_colors(raw: bytes):
-    raw = raw[:768].ljust(768, b"\0")
-    return [tuple(raw[3 * (255 - k):3 * (255 - k) + 3]) for k in range(256)]  # what Ikemen draws
-
-
-def neon(c):
-    return max(c) >= 200 and min(c) <= 60 and max(c) - min(c) >= 190
 
 
 def distinct(cols, used, tot):  # colours (4 bits per channel) holding >= 0.5% of the body
@@ -60,9 +52,10 @@ def distinct(cols, used, tot):  # colours (4 bits per channel) holding >= 0.5% o
 
 
 cand = {}
-for r in csv.DictReader(open(a.src, encoding="utf-8"), delimiter="\t"):
-    if r["verdict"] == "JUNK" and a.only.lower() in r["def"].lower():
-        cand.setdefault(r["def"], []).append(int(r["pal"][3:]))
+with open(a.src, encoding="utf-8", newline="") as fh:
+    for r in csv.DictReader(fh, delimiter="\t"):
+        if r["verdict"] == "JUNK" and a.only.lower() in r["def"].lower():
+            cand.setdefault(r["def"], []).append(int(r["pal"][3:]))
 rows = []
 for d, pals in cand.items():
     dp = ROOT / d
@@ -105,6 +98,7 @@ if not a.render:
 
 # ------------------------------------------------------------ render the suspects: pal 1 tile + slot tile each
 OUT.mkdir(parents=True, exist_ok=True)
+FAILED = []
 boxes = queue.Queue()
 for k in range(a.jobs):
     boxes.put(k)
@@ -119,11 +113,18 @@ def shoot(job):
         shots = ROOT / "woo" / "test" / box / "shots"
         for f in shots.glob("*.png"):
             f.unlink()
-        subprocess.run([sys.executable, str(ROOT / "woo/tools/run_match.py"), "--p1", d, "--p2", FOE, "--pal1", str(pal),
-                        "--shot1", "20", "--endafter", "60", "--log", f"woo/logs/{box}.log", "--timeout", "150"],
-                       cwd=ROOT, capture_output=True, text=True, check=True)
+        try:
+            subprocess.run([sys.executable, str(ROOT / "woo/tools/run_match.py"), "--p1", d, "--p2", FOE, "--pal1", str(pal),
+                            "--shot1", "20", "--endafter", "60", "--log", f"woo/logs/{box}.log", "--timeout", "150"],
+                           cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+        except subprocess.CalledProcessError as ex:  # one crashing slot must not abort the whole render
+            FAILED.append(f"{d} pal{pal}: run_match exit {ex.returncode}")
+            return None
         png = sorted(shots.glob("*.png"))
-        return Image.open(png[-1]).convert("RGB").crop(CROP).resize((240, 240)) if png else None
+        if not png:
+            return None
+        with Image.open(png[-1]) as im:
+            return im.convert("RGB").crop(CROP).resize((240, 240))
     finally:
         boxes.put(k)
 
@@ -145,3 +146,6 @@ for i in range(0, len(sus), per):
         dr.text((x + 244, y + 4), f"pal{n} {fl}", fill=(255, 80, 80))
     sheet.save(OUT / f"suspects_{i // per}.png")
 print("wrote", len(range(0, len(sus), per)), "sheets to", OUT)
+for f in FAILED:
+    print("  FAILED", f)
+sys.exit(1 if FAILED else 0)

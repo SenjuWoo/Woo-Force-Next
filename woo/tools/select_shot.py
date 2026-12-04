@@ -5,10 +5,12 @@ harness module select_shot.lua) with the live data/select.def and motif. Writes
 woo/test/selshot/shots/*.png (first = grid overview, then one per --only character, in select.def order).
 
 usage: python select_shot.py [--only "Name1,Name2"] [--timeout 600]
+Exits 1 on an engine error or timeout.
 """
 import argparse
 import re
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -65,12 +67,13 @@ if a.teammenu:
 proc = subprocess.Popen(args, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                         env=winpark.no_focus_env())
 winpark.park(proc)  # off the user's desktop; screenshots still work
-err = []
+err, failed = [], False
 watch = threading.Thread(target=lambda: err.extend(proc.stderr), daemon=True)
 watch.start()
 while proc.poll() is None:
     if any(b"Panic:" in ln or b"Engine error" in ln or ln.startswith(b"Error") for ln in err) or time.time() - t0 > a.timeout:
         proc.kill()
+        failed = True
         print("ENGINE ERROR / TIMEOUT:", b"".join(x for x in err if b"WARNING" not in x)[:1500].decode("utf-8", "replace"))
         break
     time.sleep(0.5)
@@ -78,3 +81,4 @@ got = sorted(shots.glob("*.png"))
 print(f"{len(got)} shots in {time.time() - t0:.0f}s -> {shots}")
 for (x, y, e), p in zip(cells, got[1:]):
     print(f"  {p.name}: {e} (cell {x},{y})")
+sys.exit(1 if failed else 0)

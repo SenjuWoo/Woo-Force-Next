@@ -15,6 +15,7 @@ Rules (each comments lines out with ";woo:" so the change is visible and reversi
 Anything else is reported, not guessed.
 
 usage: python cns_fix.py [--from-scan] [defs...]      (results: woo/roster/cns_fixes.tsv)
+Exits 1 when a character is left unfixed.
 """
 import argparse
 import csv
@@ -23,6 +24,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+import woolib
 
 ROOT = Path(__file__).resolve().parents[2]
 FIX = ROOT / "chars_fix"
@@ -37,19 +40,6 @@ ap.add_argument("defs", nargs="*")
 a = ap.parse_args()
 
 
-def def_files(text: str):
-    out, on = {}, False
-    for ln in text.splitlines():
-        s = ln.split(";", 1)[0].strip()
-        if s.startswith("["):
-            on = s.lower().startswith("[files]")
-            continue
-        if on and "=" in s:
-            k, v = s.split("=", 1)
-            out.setdefault(k.strip().lower(), v.strip().strip('"'))
-    return out
-
-
 def overlay_for(def_rel: str) -> Path:
     """The chars_fix overlay def for this character, created (pointing back at the originals) if needed."""
     if def_rel.startswith("chars_fix/"):
@@ -57,26 +47,12 @@ def overlay_for(def_rel: str) -> Path:
     else:
         p = FIX / Path(*Path(def_rel).parts[1:])
     if p.is_file():
-        text = p.read_text(encoding="utf-8", errors="replace")
-        if not text.startswith("; woo-overlay"):
-            p.write_text(MARK + "\r\n" + text, encoding="utf-8")
+        if not woolib.is_overlay(p):
+            lines, codec = woolib.read_lines(p)
+            woolib.write_lines(p, [MARK, *lines], codec)
         return p
-    src = ROOT / def_rel
-    rel_dir = Path(def_rel).parent
-    up = "../" * len(rel_dir.parts)
-    lines, in_files = [MARK], False
-    for ln in src.read_bytes().decode("latin-1").splitlines():
-        s = ln.strip()
-        if s.startswith("["):
-            in_files = s.lower().startswith("[files]")
-        elif in_files and "=" in s and not s.startswith(";"):
-            k, v = s.split("=", 1)
-            v = v.split(";", 1)[0].strip().strip('"')
-            if v and (src.parent / v).exists():
-                ln = f"{k.strip()} = {up}{rel_dir.as_posix()}/{v}"
-        lines.append(ln)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("\r\n".join(lines), encoding="utf-8")
+    woolib.write_lines(p, woolib.overlay_lines(ROOT / def_rel, def_rel, MARK))
     return p
 
 
@@ -94,9 +70,9 @@ def localize(ov: Path, target: Path) -> Path:
     if not copy.is_file():
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_bytes(target.read_bytes())
-    text = ov.read_text(encoding="utf-8", errors="replace")
     out, in_files = [], False
-    for ln in text.split("\r\n") if "\r\n" in text else text.split("\n"):
+    src, codec = woolib.read_lines(ov)
+    for ln in src:
         s = ln.strip()
         if s.startswith("["):
             in_files = s.lower().startswith("[files]")
@@ -106,7 +82,7 @@ def localize(ov: Path, target: Path) -> Path:
             if v and (ov.parent / v).resolve() == target.resolve():
                 ln = f"{k.strip()} = {rel.as_posix()}"
         out.append(ln)
-    ov.write_text("\r\n".join(out), encoding="utf-8")
+    woolib.write_lines(ov, out, codec)
     return copy
 
 
@@ -114,7 +90,8 @@ def run_one(def_rel: str):
     """-> None if it loads and fights, else the panic message"""
     res = subprocess.run([sys.executable, str(ROOT / "woo" / "tools" / "run_match.py"), "--p1", def_rel,
                           "--p2", SPARRING, "--rounds", "1", "--speed", "10", "--time", "20", "--endafter", "20",
-                          "--timeout", "240", "--log", LOG], cwd=ROOT, capture_output=True, text=True, errors="replace")
+                          "--timeout", "240", "--log", LOG], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                         errors="replace")
     m = re.search(r"^ENGINE PANIC: (.*)$", res.stdout, re.M)
     if m:
         return re.sub(r"^external/script/main\.lua:\d+: ", "", m.group(1).strip())
@@ -193,10 +170,11 @@ def patch(ov: Path, msg: str) -> str:
 
 todo = list(a.defs)
 if a.from_scan:
-    todo += [r["def"] for r in csv.DictReader(open(ROOT / "woo" / "roster" / "crash_scan.csv", encoding="utf-8"))
-             if r["status"] == "crash"]
+    with open(ROOT / "woo" / "roster" / "crash_scan.csv", encoding="utf-8", newline="") as fh:
+        todo += [r["def"] for r in csv.DictReader(fh) if r["status"] == "crash"]
 report = ROOT / "woo" / "roster" / "cns_fixes.tsv"
 rep = open(report, "a", encoding="utf-8")
+unfixed = []
 for d in dict.fromkeys(todo):
     ov = overlay_for(d)
     target = ov.relative_to(ROOT).as_posix()
@@ -213,7 +191,12 @@ for d in dict.fromkeys(todo):
             break
         steps.append(what)
     print(f"== {d}: {result} after {len(steps)} patch(es)", flush=True)
+    if result != "loads":
+        unfixed.append(d)
     rep.write(f"{d}\t{result}\t{target}\t{' || '.join(steps)}\n")
     rep.flush()
 rep.close()
 print("run setup_ikemen.py so select.def routes these characters to their overlays")
+if unfixed:
+    print(f"{len(unfixed)} character(s) still crash: {', '.join(unfixed[:10])}")
+sys.exit(1 if unfixed else 0)

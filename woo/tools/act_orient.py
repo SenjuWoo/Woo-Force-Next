@@ -12,11 +12,17 @@ so the right reading is the one closer to the base palette at those indices.
 Fix: chars_fix/<char>/woo_actfix_palN.act (byte-reversed copy) + overlay def pointing palN at it. Only
 palette files change. setup_ikemen.py routes select.def to the overlay.
 
+An existing act or cache overlay is edited in place (only its palN lines change), so char_cache.py's
+localcoord/portraitscale lines survive. A run limited by --only or defs updates only those characters'
+rows of the report.
+
 usage: python act_orient.py [--fix] [--only SUBSTR] [defs...]   report: woo/roster/act_orient.tsv
 """
 import argparse
-import csv
+import sys
 from pathlib import Path
+
+import woolib
 
 ROOT = Path(__file__).resolve().parents[2]
 FIX = ROOT / "chars_fix"
@@ -105,41 +111,31 @@ def fix(def_rel: str, flips) -> str:
         rev = b"".join(act[3 * (255 - k):3 * (255 - k) + 3] for k in range(256))
         (out_dir / f"woo_actfix_{key}.act").write_bytes(rev)
         new[key] = f"woo_actfix_{key}.act"
-    up = "../" * len(rel_dir.parts)
-    lines, in_files = [MARK], False
-    for ln in dp.read_bytes().decode("latin-1").splitlines():
-        s = ln.strip()
-        if s.startswith("["):
-            in_files = s.lower().startswith("[files]")
-        elif in_files and "=" in s and not s.startswith(";"):
-            k, v = s.split("=", 1)
-            key = k.strip().lower()
-            v = v.split(";", 1)[0].strip().strip('"')
-            if key in new:
-                ln = f"{k.strip()} = {new[key]}" if new[key] else f";woo: incomplete act, SFF palette used ;{ln}"
-            elif v and (dp.parent / v).exists():
-                ln = f"{k.strip()} = {up}{rel_dir.as_posix()}/{v}"
-        lines.append(ln)
-    old.write_text("\r\n".join(lines), encoding="utf-8")
+    drop_note = ";woo: incomplete act, SFF palette used ;"
+    codec = "utf-8"
+    if old.is_file():  # act or cache overlay: change only the palN lines, keep everything else
+        lines, codec = woolib.read_lines(old)
+        lines = woolib.set_files_values(lines, new, comment=drop_note)
+    else:
+        lines = woolib.overlay_lines(dp, def_rel, MARK, values=new, comment=drop_note)
+    woolib.write_lines(old, lines, codec)
     what = ",".join(f"{k}:{'drop' if v is None else 'flip'}" for k, v in new.items())
     return f"fixed {what} ->chars_fix/{old.relative_to(FIX).as_posix()}"
 
 
-defs = a.defs or [r["def"] for r in csv.DictReader(open(ROOT / "woo" / "roster" / "summary.csv", encoding="utf-8"))
-                  if r["def"].startswith(("chars/", "chars_fix/"))]
+defs = a.defs or [r["def"] for r in woolib.load_summary(ROOT) if r["def"].startswith(("chars/", "chars_fix/"))]
 defs = ["chars/" + d.split("/", 1)[1] if d.startswith("chars_fix/") else d for d in defs]
 defs = [d for d in defs if a.only.lower() in d.lower()]
-rep = open(ROOT / "woo" / "roster" / "act_orient.tsv", "w", encoding="utf-8")
-rep.write("def\tpal\tfile\tverdict\tdist_ikemen\tdist_flipped\tblack_share\n")
-hits = 0
+report, errors, hits = [], 0, 0
 for d in defs:
     try:
         res = check(d)
     except Exception as ex:
+        errors += 1
         print(d, "-> ERROR", type(ex).__name__, ex)
         continue
     for k, v, verdict, di, df, black in res:
-        rep.write(f"{d}\t{k}\t{v}\t{verdict}\t{di:.0f}\t{df:.0f}\t{black:.2f}\n")
+        report.append(f"{d}\t{k}\t{v}\t{verdict}\t{di:.0f}\t{df:.0f}\t{black:.2f}")
     if Path(d).parent.name in FORCE_DROP:
         res = [(k, v, "DROP", di, df, black) for k, v, _, di, df, black in res]
     flips = [(k, v, verdict) for k, v, verdict, *_ in res if verdict in ("FLIP", "DROP")]
@@ -150,5 +146,8 @@ for d in defs:
         print(f"{d}: {kinds} of {len(res)} (pal1 dist {p1[3]:.0f}/{p1[4]:.0f} black {p1[5]:.0%})")
         if a.fix and (a.unverified or Path(d).parent.name in VERIFIED | FORCE_DROP):
             print("   ", fix(d, flips))
-rep.close()
+woolib.merge_report(ROOT / "woo" / "roster" / "act_orient.tsv",
+                    "def\tpal\tfile\tverdict\tdist_ikemen\tdist_flipped\tblack_share", report,
+                    set(defs) if a.only or a.defs else None)  # a partial run keeps the other rows
 print(f"{hits} character(s) with wrong-order act palettes (woo/roster/act_orient.tsv)")
+sys.exit(1 if errors else 0)

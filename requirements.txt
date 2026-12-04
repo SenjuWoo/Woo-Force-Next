@@ -1,3 +1,5 @@
-# Python packages used by woo/tools (the brain itself needs none). Python 3.12.
-Pillow
-numpy
+# Python packages used by woo/tools (the brain itself needs none). Python 3.14.
+# Compatible ranges: any Pillow 13.x (getdata() is deprecated there; the tools use get_flattened_data/tobytes)
+# and any NumPy 2.x from 2.5.
+Pillow~=13.0
+numpy~=2.5

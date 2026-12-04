@@ -3,6 +3,8 @@
 Screenshot at fight tick 2 (both in their start stance), crop each fighter and the lifebar face, and tile
 the pairs into woo/test/compare/tiles_N.png for review. Runs 3 matches at a time (separate sandboxes).
 
+A pair whose match fails is reported and left blank in the tiles; the run exits 1 at the end.
+
 usage: python overlay_compare.py [--kind sff1|sff2|all] [--only SUBSTR]
 """
 import argparse
@@ -40,6 +42,7 @@ print(len(pairs), "overlay/original pairs")
 OUT.mkdir(parents=True, exist_ok=True)
 
 
+FAILED = []
 SLOTS = queue.Queue()
 for k in range(a.jobs):
     SLOTS.put(k)
@@ -59,13 +62,18 @@ def _shoot(job, slot):
     shots = ROOT / "woo" / "test" / f"cmp{slot}" / "shots"
     for p in shots.glob("*.png") if shots.exists() else []:
         p.unlink()
-    subprocess.run([sys.executable, str(ROOT / "woo" / "tools" / "run_match.py"), "--p1", ov, "--p2", orig,
-                    "--rounds", "1", "--time", "10", "--shot1", a.tick, "--endafter", str(int(a.tick) + 10), "--timeout", "150",
-                    "--log", log], cwd=ROOT, capture_output=True, check=True)
+    try:
+        subprocess.run([sys.executable, str(ROOT / "woo" / "tools" / "run_match.py"), "--p1", ov, "--p2", orig,
+                        "--rounds", "1", "--time", "10", "--shot1", a.tick, "--endafter", str(int(a.tick) + 10),
+                        "--timeout", "150", "--log", log], cwd=ROOT, capture_output=True, check=True)
+    except subprocess.CalledProcessError as ex:  # one crashing overlay must not abort the comparison
+        FAILED.append(f"{ov}: run_match exit {ex.returncode}")
+        return i, kind, ov, None
     got = sorted(shots.glob("*.png")) if shots.exists() else []
     if not got:
         return i, kind, ov, None
-    img = Image.open(got[-1]).convert("RGB")
+    with Image.open(got[-1]) as shot:
+        img = shot.convert("RGB")
     dst = OUT / f"{i:03d}.png"
     img.save(dst)
     return i, kind, ov, dst
@@ -79,7 +87,8 @@ rows = []
 for i, kind, ov, dst in results:
     row = Image.new("RGB", (1180, 300), (40, 40, 40))
     if dst:
-        im = Image.open(dst)
+        with Image.open(dst) as shot:
+            im = shot.convert("RGB")
         row.paste(im.crop((258, 20, 378, 135)), (0, 0))
         row.paste(im.crop((400, 480, 960, 1080)).resize((280, 300)), (125, 0))
         row.paste(im.crop((960, 480, 1520, 1080)).resize((280, 300)), (410, 0))
@@ -92,3 +101,6 @@ for t in range(0, len(rows), 8):
         tile.paste(r, (0, 300 * k))
     tile.save(OUT / f"tiles_{t // 8:02d}.png")
 print("tiles:", len(range(0, len(rows), 8)), "in", OUT)
+for f in FAILED:
+    print("  FAILED", f)
+sys.exit(1 if FAILED else 0)

@@ -9,7 +9,8 @@ character loads in the real game.
 Startup failures that are not a character's fault (GL context/window creation fails while the
 display sleeps or the session ends) are retried, never recorded.
 
-Writes woo/roster/crash_scan.csv (def, status ok|crash|hang, error). Resumable.
+Writes woo/roster/crash_scan.csv (def, status ok|crash|hang, error). Resumable. Exits 1 when Ikemen
+cannot start (or run_match.py rejects its arguments) before every character was checked.
 usage: python crash_scan.py [--only SUBSTR] [--batch 8] [--defs-from FILE] [--retest]
 """
 import argparse
@@ -19,6 +20,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+import woolib
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "woo" / "roster" / "crash_scan.csv"
@@ -36,23 +39,7 @@ a = ap.parse_args()
 
 def select_defs():
     """Character defs exactly as the game's data/select.def lists them (overlays included)."""
-    out, section = [], ""
-    for ln in (ROOT / "data" / "select.def").read_text(encoding="utf-8").splitlines():
-        s = ln.split(";", 1)[0].strip()
-        if s.startswith("["):
-            section = s.lower()
-            continue
-        if section != "[characters]" or not s:
-            continue
-        e = s.split(",")[0].strip().replace("\\", "/")
-        if e.lower() in ("randomselect", "skipslot", "dummyslot", "empty"):
-            continue
-        if not e.lower().endswith(".def"):
-            e = f"{e}/{Path(e).name}.def"
-        if not e.lower().startswith(("chars/", "chars_fix/")):
-            e = "chars/" + e
-        out.append(e)
-    return list(dict.fromkeys(out))
+    return woolib.select_defs(ROOT / "data" / "select.def")
 
 
 def culprit_of(msg: str, batch):
@@ -75,7 +62,7 @@ def run(batch):
            "--time", "20", "--endafter", "20", "--timeout", "300", "--log", "woo/logs/crash.log"]
     for i, d in enumerate(fighters, 1):
         cmd += [f"--p{i}", d]
-    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, errors="replace")
+    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
     text = ""
     if LOG.exists():
         with open(LOG, "rb") as f:
@@ -93,18 +80,25 @@ def run(batch):
     m = re.search(r"^ENGINE PANIC: (.*)$", res.stdout, re.M)
     msg = re.sub(r"^external/script/main\.lua:\d+: ", "", m.group(1).strip()) if m else ""
     summary = " | ".join(ln for ln in res.stdout.splitlines()[:8] if not ln.startswith("Check "))[:300]
+    if res.returncode == 2 and "usage:" in res.stderr:  # run_match rejected its arguments: not the machine
+        return "usage", res.stderr.strip()[-300:]
     if ENV_FAIL.search(res.stdout) or "Loading module" not in res.stdout:
-        return "env", msg or summary
+        return "env", msg or summary or f"exit {res.returncode}: " + " | ".join(res.stderr.strip().splitlines()[-3:])[:300]
     if m:
         return "crash", (culprit_of(msg, batch), msg[:400])
     return ("hang" if "TIMEOUT" in res.stdout else "crash"), (None, summary)
 
 
-defs = [ln.strip() for ln in open(a.defs_from, encoding="utf-8")] if a.defs_from else select_defs()
+if a.defs_from:
+    with open(a.defs_from, encoding="utf-8") as fh:
+        defs = [ln.strip() for ln in fh]
+else:
+    defs = select_defs()
 defs = [d for d in defs if d and a.only.lower() in d.lower()]
 done = {}
 if OUT.exists() and not a.retest:
-    done = {r["def"]: r["status"] for r in csv.DictReader(open(OUT, encoding="utf-8"))}
+    with open(OUT, encoding="utf-8", newline="") as fh:
+        done = {r["def"]: r["status"] for r in csv.DictReader(fh)}
 queue = [d for d in defs if d not in done]
 new_file = not OUT.exists()
 out = open(OUT, "a", newline="", encoding="utf-8")
@@ -115,15 +109,21 @@ print(f"{len(queue)} characters to check ({len(defs) - len(queue)} done before)"
 
 work = [queue[i:i + a.batch] for i in range(0, len(queue), a.batch)]
 n_ok = n_bad = env_fails = 0
+gave_up = False
 while work:
     batch = work.pop(0)
     t0 = time.time()
     status, info = run(batch)
+    if status == "usage":
+        print(f"run_match.py rejected its arguments, stopping: {info}", flush=True)
+        gave_up = True
+        break
     if status == "env":  # retry the same batch; stop if the machine cannot start Ikemen at all
         env_fails += 1
-        print(f"env   {len(batch)} chars: {info[:140]} (retry {env_fails})", flush=True)
+        print(f"env   {len(batch)} chars: {info[:300]} (retry {env_fails})", flush=True)
         if env_fails >= 6:
             print("Ikemen cannot start (GL/window). Stopping; rerun to resume.", flush=True)
+            gave_up = True
             break
         work.insert(0, batch)
         time.sleep(10 * env_fails)
@@ -152,3 +152,4 @@ while work:
     print(f"{status:5} {len(batch)} chars ({time.time() - t0:.0f}s) ok={n_ok} bad={n_bad} left~{sum(map(len, work))}",
           flush=True)
 out.close()
+sys.exit(1 if gave_up else 0)

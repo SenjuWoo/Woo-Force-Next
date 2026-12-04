@@ -1,6 +1,8 @@
 """Build the beta upgrade and developer tools from immutable committed source.
 
 Needs only Python and Git. Writes a reproducible ZIP, checksums and provenance to --out.
+Ships the brain, its bridge, woo/tools/*.py|lua and tests/fixtures/*.lua (the Lua modules the documented
+run_match.py regressions load with --module), plus requirements and license.
 """
 import argparse
 import hashlib
@@ -30,7 +32,9 @@ def build_upgrade(root, out):
     if not set(REQUIRED).issubset(tracked):
         raise ValueError("the committed brain, bridge, requirements and license are required")
     selected = sorted(set(REQUIRED) | {p for p in tracked if p.startswith("woo/tools/")
-                                      and PurePosixPath(p).suffix in (".py", ".lua")})
+                                      and PurePosixPath(p).suffix in (".py", ".lua")}
+                      | {p for p in tracked if PurePosixPath(p).parent.as_posix() == "tests/fixtures"
+                         and PurePosixPath(p).suffix == ".lua"})
     payload, destinations = {}, set()
     packed_source = git(root, "archive", "--format=tar", commit, "--", *selected)
     with tarfile.open(fileobj=io.BytesIO(packed_source), mode="r:") as source:

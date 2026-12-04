@@ -41,7 +41,8 @@ class RosterIndex(unittest.TestCase):
                        "moves": [{"reach": 50}, {}]}
             (self.chars / f"{roster_analyzer.slug(rel)}.json").write_text(
                 json.dumps(profile, indent=2) + "\n", encoding="utf-8")
-        (self.roster / "gate_learned.tsv").write_bytes(b"def\tstate\tceiling\r\nA\t200\t42\r\n")
+        # LF, as the brain writes it (its parser drops CRLF lines); the analyzer must leave it untouched
+        (self.roster / "gate_learned.tsv").write_bytes(b"chars/A/A.def\tfree\t200\nchars/A/A.def\t1000\t420\n")
 
     def run_analyzer(self, *args):
         return subprocess.run([sys.executable, str(TOOLS / "roster_analyzer.py"),

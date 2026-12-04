@@ -92,22 +92,29 @@ The brain writes `woo/logs/brain.log` (version at start, one summary per round, 
 ## Tools
 
 The tools in `woo/tools/` expect the **full install layout** (engine, roster, generated profiles), so they are developer tools, not
-something that runs from a bare clone. Python 3.12 with Pillow and NumPy.
+something that runs from a bare clone. Python 3.14 with Pillow 13 and NumPy 2: `python -m venv .venv`, then
+`.venv/Scripts/python -m pip install -r requirements.txt -r requirements-ci.txt` (`requirements-ci.txt` adds the linter).
 
 | Need | Command |
 |---|---|
 | One test match with the brain, in a throw-away sandbox | `python woo/tools/run_match.py --p1 <a.def> --p2 <b.def> [--rounds N] [--speed N] [--woo off]` |
 | Supers only start when the enemy is hurt | `python woo/tools/finisher_check.py --n 14` (`--team 2 --n 8` for 2v2) |
 | How often Watch-mode rounds stall | `python woo/tools/stall_ab.py --n 20 --seed 11 --modes on` |
-| Who beats whom across power tiers, and comebacks | `python woo/tools/ladder.py --matches 60 --jobs 5` |
+| Who beats whom across power tiers (round win rate by tier gap, Elo) | `python woo/tools/ladder.py --matches 60 --jobs 5` |
 | Brain against each character's own AI | `python woo/tools/ab_test.py` |
 | What the identity layer did in a batch | `python woo/tools/identity_check.py` |
-| Roster tiers, personas and profiles | `python woo/tools/roster_analyzer.py` (`--summary-only` rebuilds only the batch CSV) |
+| Roster tiers, personas and profiles | `python woo/tools/roster_analyzer.py` (`--summary-only` rebuilds only the batch CSV; `--only <folder or def>` registers one character and merges its row; failures go to `woo/roster/summary_failed.csv`) |
+| Wire an install to the content and rebuild `data/select.def` | `python woo/tools/setup_ikemen.py` (refuses to overwrite a select.def changed since its last write unless `--force`) |
+| Select-screen cache overlays, portrait and fight sizes | `python woo/tools/char_cache.py --measure` (`size_scan.py` is the older, superseded size report) |
+| Overlay colours against the original, all palette slots of one character | `overlay_compare.py`, `pal_sheet.py` |
+| English startup splash | `python woo/tools/logo_en.py` |
+| Per-character identity (style, roles, lore traits) used by the brain | `woo/tools/identity.py` (run it alone for its self-check); shared helpers are in `woolib.py` |
 | Roster health: load crashes, silhouettes, junk palettes | `crash_scan.py`, `health_scan.py`, `health_run.py`, `color_scan.py`, `pal_scan.py`, `pal_judge.py` |
 | Character fixes that leave the originals untouched | `cns_fix.py`, `act_orient.py`, `sff1_fix.py`, `sff2_portrait_fix.py`, `font_rgba.py` |
 | Select screen order and a real screenshot of it | `select_order.py`, `select_shot.py` |
 | Build the game download / the beta upgrade | `make_game_pack.py`, `make_upgrade_pack.py` |
-| Repository and tool regressions (no game needed) | `python -m unittest discover -s tests -v` |
+| Every check that needs no game: compileall, ruff, unit tests, self-checks, Lua syntax and tests (CI runs the same) | `python woo/tools/gate.py` (`--quick` skips the unit tests and Lua test runs) |
+| Repository and tool regressions only | `python -m unittest discover -s tests -v` |
 
 ![Terminal: run_match.py plays Naruto against Luffy for two rounds with the time-over fixture; it prints TIMEOUT REGRESSION PASS losses=1 wind=0.425, match exit 0 after 35 s and MATCH_RESULT rounds [2, 2]; the brain log shows woo_brain 0.9.0-beta.2 loaded and both rounds starting in overmind mode with tier and persona](docs/presentation/screenshot-timeout-regression.png)
 

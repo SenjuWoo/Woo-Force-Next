@@ -22,42 +22,24 @@ from pathlib import Path
 
 from PIL import Image
 
+import woolib
+
 ROOT = Path(__file__).resolve().parents[2]
 BACKUP = ROOT / "woo" / "rollback" / "2026-10-09_font_rgba"
 
 
-def read_sff1(b: bytes):
-    nimg, first = struct.unpack("<II", b[20:28])
-    subs, off = [], first
-    for _ in range(nimg):
-        if not off or off + 32 > len(b):
-            break
-        nxt, ln, ax, ay, grp, img, link, same = struct.unpack("<IIhhHHHB", b[off:off + 19])
-        subs.append({"grp": grp, "img": img, "ax": ax, "ay": ay, "link": link, "same": same,
-                     "data": b[off + 32:off + 32 + ln]})
-        off = nxt
-    return subs
+read_sff1 = woolib.read_sff1
 
 
 def pcx_rgba(d: bytes, pal: bytes) -> Image.Image:
     xmin, ymin, xmax, ymax = struct.unpack("<HHHH", d[4:12])
-    bpl = struct.unpack("<H", d[66:68])[0]
-    w, h = xmax - xmin + 1, ymax - ymin + 1
-    end = len(d) - 769 if len(d) > 769 and d[-769] == 0x0C else len(d)
-    px, i = bytearray(), 128
-    while len(px) < bpl * h and i < end:
-        c = d[i]
-        i += 1
-        if c >= 0xC0:
-            px += bytes([d[i]]) * (c & 0x3F)
-            i += 1
-        else:
-            px.append(c)
-    px = px[:bpl * h].ljust(bpl * h, b"\0")
+    w = xmax - xmin + 1
+    px, bpl, h = woolib.pcx_decode(d)
+    px = px.ljust(bpl * h, b"\0")
     idx = Image.frombytes("P", (bpl, h), bytes(px)).crop((0, 0, w, h))
     rgba = [(pal[3 * k], pal[3 * k + 1], pal[3 * k + 2], 0 if k == 0 else 255) for k in range(256)]
     out = Image.new("RGBA", (w, h))
-    out.putdata([rgba[k] for k in idx.getdata()])
+    out.putdata([rgba[k] for k in idx.tobytes()])
     return out
 
 
@@ -98,7 +80,8 @@ def write_sff2(path: Path, items, pal0: bytes):
     head = bytearray(b"ElecbyteSpr\0" + bytes([0, 1, 0, 2]) + b"\0" * 8 + bytes([0, 0, 0, 2]) + b"\0" * 8)
     head += struct.pack("<IIIIIIII", spo, len(items), pao, 1, ldo, len(ldata), ldo + len(ldata), 0)
     head += b"\0" * 8 + b"woo_brain font_rgba.py: PNG32 glyphs".ljust(436, b"\0")
-    assert len(head) == 512
+    if len(head) != 512:
+        raise ValueError(f"SFF header is {len(head)} bytes, not 512")
     pal_node = struct.pack("<HHHHII", 0, 0, 256, 0, 0, 1024)
     path.write_bytes(bytes(head + nodes + pal_node + ldata))
 
@@ -115,7 +98,10 @@ def read_back(path: Path):
 
 def convert(path: Path):
     path = path.resolve()
-    assert str(path).lower().startswith(str((ROOT / "data").resolve()).lower()), "only fonts under data/"
+    data = (ROOT / "data").resolve()
+    # a real check (an assert is stripped by python -O), on path parts: "data_x/..." is not under data/
+    if not path.is_relative_to(data):
+        raise ValueError(f"only fonts under {data} are converted, not {path}")
     b = path.read_bytes()
     if b[15] != 1:
         return f"{path.name}: not SFF v1, skipped"
@@ -128,9 +114,13 @@ def convert(path: Path):
     tmp = path.with_suffix(".woo_tmp")
     write_sff2(tmp, items, first_pal)
     back = read_back(tmp)
-    assert len(back) == len(items)
+    bad = f"{len(back)} of {len(items)} glyphs" if len(back) != len(items) else None
     for (g, i, ax, ay, im), (g2, i2, ax2, ay2, im2) in zip(items, back):
-        assert (g, i, ax, ay) == (g2, i2, ax2, ay2) and im.tobytes() == im2.tobytes(), f"mismatch {g},{i}"
+        if bad is None and ((g, i, ax, ay) != (g2, i2, ax2, ay2) or im.tobytes() != im2.tobytes()):
+            bad = f"glyph {g},{i}"
+    if bad:  # never replace the font with a copy that does not decode back pixel for pixel
+        tmp.unlink(missing_ok=True)
+        raise ValueError(f"{path.name}: converted copy does not match the original ({bad}); file left unchanged")
     tmp.replace(path)
     return f"{path.name}: {len(items)} glyphs -> SFF v2 PNG32 (pixel-identical), backup {bak.relative_to(ROOT)}"
 

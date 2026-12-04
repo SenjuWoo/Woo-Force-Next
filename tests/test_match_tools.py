@@ -43,17 +43,23 @@ class Engine:
         self.returncode = -9
 
 
+# run_match.py refuses a config.ini that lacks a key it sets (a missing key is an error, not a no-op)
+DISPLAY = ("GameWidth = 1280\nGameHeight = 720\nFramerate = 60\nFullscreen = 1\nScreenshotFolder = \n"
+           "WindowWidth = 1280\nWindowHeight = 720\nWindowCentered = 1\n")
+
+
 class MatchTools(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(dir=ROOT)
+        # outside the checkout: an interrupted run must not leave folders in the game install
+        self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         (self.root / "woo/tools").mkdir(parents=True)
         for name in ("run_match", "finisher_check", "ladder", "ab_test", "stall_ab", "crash_scan"):
             shutil.copyfile(TOOLS / f"{name}.py", self.root / f"woo/tools/{name}.py")
         (self.root / "data/ikemen1").mkdir(parents=True)
         (self.root / "save").mkdir()
-        (self.root / "save/config.ini").write_text("Motif = default\n", encoding="utf-8")
+        (self.root / "save/config.ini").write_text("Motif = default\n" + DISPLAY, encoding="utf-8")
         (self.root / "woo/roster").mkdir()
         (self.root / "woo/logs").mkdir()
         (self.root / "woo/roster/summary.csv").write_text(
@@ -94,7 +100,8 @@ class MatchTools(unittest.TestCase):
 
     def test_module_override_changes_only_sandbox_config(self):
         config = self.root / "save/config.ini"
-        original = b"[Common]\r\nModules = player/custom.lua\r\n[Config]\r\nMotif = default\r\n"
+        original = b"[Common]\r\nModules = player/custom.lua\r\n[Config]\r\nMotif = default\r\n" \
+            + DISPLAY.replace("\n", "\r\n").encode()
         config.write_bytes(original)
         code, output = self.runner(Engine(), ["--module", "tests/fixtures/timeout_result.lua"], self.events(), self.stats())
         self.assertEqual(code, 0, output)
@@ -105,7 +112,7 @@ class MatchTools(unittest.TestCase):
 
     def test_default_keeps_configured_modules(self):
         config = self.root / "save/config.ini"
-        original = "[Common]\nModules = player/custom.lua\n[Config]\nMotif = default\n"
+        original = "[Common]\nModules = player/custom.lua\n[Config]\nMotif = default\n" + DISPLAY
         config.write_text(original, encoding="utf-8")
         code, output = self.runner(Engine(), [], self.events(), self.stats())
         self.assertEqual(code, 0, output)
@@ -114,7 +121,8 @@ class MatchTools(unittest.TestCase):
 
     def test_learned_data_is_copied_per_box_and_child_writes_preserve_player_data(self):
         baseline = self.root / "woo/roster/gate_learned.tsv"
-        original = b"chars/A/A.def\tfree\t1000\r\n"
+        # LF, as the brain writes it: its parser (woo_brain.lua, `\t(%d+)$`) drops a CRLF line
+        original = b"chars/A/A.def\tfree\t1000\n"
         baseline.write_bytes(original)
         paths = []
 
@@ -218,7 +226,7 @@ class MatchTools(unittest.TestCase):
         self.assertEqual(code, 0, output)
 
     def test_legacy_turns_reuses_active_slot_on_either_side(self):
-        (self.root / "save/config.ini").write_text("Motif = default\nTurnsLoading = 0\n", encoding="utf-8")
+        (self.root / "save/config.ini").write_text("Motif = default\n" + DISPLAY + "TurnsLoading = 0\n", encoding="utf-8")
         for side, reserve in ((1, 3), (2, 4)):
             with self.subTest(side=side):
                 args = [f"--tmode{side}", "2", f"--p{reserve}", "chars/C/C.def"]
@@ -235,7 +243,7 @@ class MatchTools(unittest.TestCase):
     def test_simul_tag_and_preloaded_turns_require_reserve_slot_results(self):
         for mode, loading in (("1", 0), ("3", 0), ("2", 1)):
             with self.subTest(mode=mode, loading=loading):
-                (self.root / "save/config.ini").write_text(f"Motif = default\nTurnsLoading = {loading}\n", encoding="utf-8")
+                (self.root / "save/config.ini").write_text("Motif = default\n" + DISPLAY + f"TurnsLoading = {loading}\n", encoding="utf-8")
                 args = ["--tmode1", mode, "--p3", "chars/C/C.def"]
                 self.assertNotEqual(self.runner(Engine(), args, self.events(), self.stats())[0], 0)
                 self.assertNotEqual(self.runner(Engine(), [*args, "--endafter", "20"],

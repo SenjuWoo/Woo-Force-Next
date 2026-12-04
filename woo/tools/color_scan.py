@@ -2,6 +2,8 @@
 
 Phase 1 (--shoot): every select.def character in pairs, one screenshot at fight tick 2 (start stance,
 fixed start positions), body crops saved to woo/test/colorscan/crops/. 3 matches run at once. Resumable.
+Characters crash_scan.py found crashing are skipped; a match that fails is reported and the scan goes on
+(exit 1 at the end).
 Phase 2 (--judge): per side, the per-pixel median over all crops is the empty stage; pixels that differ
 from it are the fighter. Flags fighters whose pixels are mostly near-black or have almost no colour, and
 writes woo/roster/color_scan.csv plus a contact sheet of the flagged ones for review.
@@ -19,6 +21,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+import woolib
+
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "woo" / "test" / "colorscan"
 CROPS = OUT / "crops"
@@ -33,26 +37,11 @@ a = ap.parse_args()
 
 
 def roster():
-    out, section = [], ""
-    for ln in (ROOT / "data" / "select.def").read_text(encoding="utf-8").splitlines():
-        s = ln.split(";", 1)[0].strip()
-        if s.startswith("["):
-            section = s.lower()
-            continue
-        if section != "[characters]" or not s:
-            continue
-        e = s.split(",")[0].strip().replace("\\", "/")
-        if e.lower() in ("randomselect", "skipslot", "dummyslot", "empty"):
-            continue
-        if not e.lower().endswith(".def"):
-            e = f"{e}/{Path(e).name}.def"
-        if not e.lower().startswith(("chars/", "chars_fix/")):
-            e = "chars/" + e
-        out.append(e)
-    return list(dict.fromkeys(out))
+    return woolib.select_defs(ROOT / "data" / "select.def")
 
 
 defs = roster()
+FAILED = []  # (pair, reason) of matches that did not run
 index = {d: i for i, d in enumerate(defs)}
 SLOTS = queue.Queue()
 for k in range(a.jobs):
@@ -65,12 +54,17 @@ def shoot(pair):
         shots = ROOT / "woo" / "test" / f"cs{slot}" / "shots"
         for p in shots.glob("*.png") if shots.exists() else []:
             p.unlink()
-        subprocess.run([sys.executable, str(ROOT / "woo" / "tools" / "run_match.py"), "--p1", pair[0], "--p2", pair[1],
-                        "--rounds", "1", "--time", "10", "--shot1", "2", "--endafter", "10", "--timeout", "150",
-                        "--log", f"woo/logs/cs{slot}.log"], cwd=ROOT, capture_output=True, check=True)
+        try:
+            subprocess.run([sys.executable, str(ROOT / "woo" / "tools" / "run_match.py"), "--p1", pair[0], "--p2", pair[1],
+                            "--rounds", "1", "--time", "10", "--shot1", "2", "--endafter", "10", "--timeout", "150",
+                            "--log", f"woo/logs/cs{slot}.log"], cwd=ROOT, capture_output=True, check=True)
+        except subprocess.CalledProcessError as ex:  # one crashing pair must not abort the roster scan
+            FAILED.append((pair, f"run_match exit {ex.returncode}"))
+            return pair
         got = sorted(shots.glob("*.png")) if shots.exists() else []
         if got:
-            im = Image.open(got[-1]).convert("RGB")
+            with Image.open(got[-1]) as shot:
+                im = shot.convert("RGB")
             if im.size == (1920, 1080):
                 for side, d in ((1, pair[0]), (2, pair[1])):
                     im.crop(BOX[side]).resize((280, 300)).save(CROPS / f"{index[d]:04d}_{side}.png")
@@ -82,7 +76,11 @@ def shoot(pair):
 if a.shoot:
     CROPS.mkdir(parents=True, exist_ok=True)
     have = {int(p.stem.split("_")[0]) for p in CROPS.glob("*.png")}
-    todo = [d for d in defs if index[d] not in have and a.only.lower() in d.lower()]
+    crashers = set()  # crash_scan.py results: these cannot be shot, and a rerun would stall on them again
+    if (ROOT / "woo" / "roster" / "crash_scan.csv").exists():
+        with open(ROOT / "woo" / "roster" / "crash_scan.csv", encoding="utf-8", newline="") as fh:
+            crashers = {r["def"] for r in csv.DictReader(fh) if r["status"] != "ok"}
+    todo = [d for d in defs if index[d] not in have and d not in crashers and a.only.lower() in d.lower()]
     pairs = [(todo[i], todo[i + 1] if i + 1 < len(todo) else "chars/Kiryu/Kiryu.def") for i in range(0, len(todo), 2)]
     if pairs and pairs[-1][1] not in index:
         index[pairs[-1][1]] = index.get(pairs[-1][1], -1)
@@ -91,6 +89,8 @@ if a.shoot:
         for n, p in enumerate(ex.map(shoot, pairs), 1):
             if n % 25 == 0:
                 print(n, "/", len(pairs), flush=True)
+    for pair, why in FAILED:
+        print("  FAILED", " vs ".join(pair), why, flush=True)
 
 if a.judge:
     rows, sheet = [], []
@@ -130,3 +130,4 @@ if a.judge:
                                       Path(defs[i]).parent.name[:38], fill=(255, 255, 0))
         tile.save(OUT / f"flagged_{t // 40:02d}.png")
     print(len(sheet), "flagged of", len(rows), "-> woo/roster/color_scan.csv, contact sheets in", OUT)
+sys.exit(1 if FAILED else 0)

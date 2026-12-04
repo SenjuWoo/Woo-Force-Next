@@ -19,8 +19,11 @@ Sprites are stored as lossless RGBA PNG32 (format 12) with the palette Ikemen's 
 pick (image.go preloadSff/sffv1PalState); v2 palettes are copied so the selectable palette list is
 unchanged (system.go preloadCharAssets merges SFF 1,N palettes).
 
-usage: python char_cache.py --measure            measure only -> woo/roster/sizes.csv
+usage: python char_cache.py --measure            measure only -> woo/roster/char_cache.tsv
        python char_cache.py [--only SUBSTR]      write overlays + caches (then rerun setup_ikemen.py)
+--only measures just the matching characters (comma list of substrings) and takes the roster medians from
+an existing char_cache.tsv (big_h column); their rows are merged into it, every other row is kept. Without
+a usable char_cache.tsv the whole roster is measured as before.
 """
 import argparse
 import csv
@@ -33,6 +36,9 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+
+import woolib
+from woolib import ik_decode, ini, lines_of, stand_sprite  # noqa: F401  (shared with size_scan/setup_ikemen)
 
 ROOT = Path(__file__).resolve().parents[2]
 FIX = ROOT / "chars_fix"
@@ -61,16 +67,7 @@ UPSCALE = ["tc_gojosatoru"]
 
 # ---------------------------------------------------------------- decoders (ports of image.go)
 def rle8(d: bytes, n: int):
-    p, i = bytearray(), 0
-    while i < len(d) and len(p) < n:
-        c = d[i]
-        i += 1
-        if c & 0xC0 == 0x40 and i < len(d):
-            p += bytes([d[i]]) * (c & 0x3F)
-            i += 1
-        else:
-            p.append(c)
-    return bytes(p[:n].ljust(n, b"\0"))
+    return bytes(woolib.rle8(d)[:n].ljust(n, b"\0"))
 
 
 def rle5(rle: bytes, n: int):
@@ -273,7 +270,7 @@ def read_v2(b: bytes, want):
         if fmt in (10, 11, 12):
             im = Image.open(io.BytesIO(d[4:]))
             if im.mode == "P" and fmt == 10:
-                idx = bytes(im.getdata())
+                idx = im.tobytes()  # one index byte per pixel, row-major (getdata() goes in Pillow 14)
                 out[(g, n)] = indexed(im.width, im.height, idx, pal(pi), ax, ay)
             else:
                 out[(g, n)] = Spr(im.convert("RGBA"), ax, ay)
@@ -293,67 +290,10 @@ def read_v2(b: bytes, want):
 
 
 # ---------------------------------------------------------------- defs
-def ik_decode(b: bytes) -> str:
-    """How Ikemen reads a def: UTF-8, else Shift-JIS (common.go decodeShiftJIS)."""
-    try:
-        return b.decode("utf-8")
-    except UnicodeDecodeError:
-        return b.decode("shift_jis", errors="replace")
-
-
-def lines_of(b: bytes):
-    # other woo tools wrote CR CR LF (text-mode write of CRLF); normalise so blank lines don't multiply
-    t = ik_decode(b).replace('\r\r\n', '\n').replace('\r\n', '\n')
-    return t.replace('\r', '\n').split('\n')
-
-
-def ini(text: str, section: str):
-    out, on = {}, False
-    for ln in text.splitlines():
-        s = ln.split(";", 1)[0].strip()
-        if s.startswith("["):
-            on = s.lower() == f"[{section}]"
-            continue
-        if on and "=" in s:
-            k, v = s.split("=", 1)
-            out.setdefault(k.strip().lower(), v.strip().strip('"'))
-    return out
-
-
+# ik_decode, lines_of, ini and stand_sprite live in woolib.py (shared with size_scan.py and setup_ikemen.py)
 def roster():
     """[(routed_def, original_def)] from data/select.def."""
-    out, sec = [], ""
-    for ln in (ROOT / "data" / "select.def").read_text(encoding="utf-8").splitlines():
-        s = ln.split(";", 1)[0].strip()
-        if s.startswith("["):
-            sec = s.lower()
-            continue
-        if sec != "[characters]" or not s:
-            continue
-        e = s.split(",")[0].strip().replace("\\", "/")
-        if e.lower() in ("randomselect", "skipslot", "dummyslot", "empty"):
-            continue
-        if not e.lower().endswith(".def"):
-            e = f"{e}/{Path(e).name}.def"
-        if not e.lower().startswith(("chars/", "chars_fix/")):
-            e = "chars/" + e
-        orig = "chars/" + e.split("/", 1)[1] if e.lower().startswith("chars_fix/") else e
-        out.append((e, orig))
-    return list(dict.fromkeys(out))
-
-
-def stand_sprite(air: Path):
-    if air.is_file():
-        on = False
-        for ln in air.read_bytes().decode("latin-1").splitlines():
-            t = ln.split(";", 1)[0].strip()
-            if t.lower().startswith("[begin action"):
-                on = re.sub(r"\s+", " ", t.lower()).rstrip("]").split(" ")[-1] == "0"
-                continue
-            if on and re.match(r"^-?\d+\s*,\s*-?\d+\s*,", t):
-                g, n = (int(x) for x in t.split(",")[:2])
-                return (g, n) if g >= 0 and n >= 0 else (0, 0)
-    return (0, 0)
+    return list(dict.fromkeys((e, woolib.original_def(e)) for e in woolib.select_defs(ROOT / "data" / "select.def")))
 
 
 def load(orig_def: str):
@@ -546,7 +486,29 @@ def main():
     ap.add_argument("--measure", action="store_true")
     ap.add_argument("--only", default="")
     a = ap.parse_args()
-    chars = roster()  # always measure all: the medians are roster-wide
+    chars = roster()
+    wanted = [o.strip().lower() for o in a.only.split(",") if o.strip()]
+
+    def selected(orig):
+        return not wanted or any(o in orig.lower() for o in wanted)
+
+    tsv = ROOT / "woo" / "roster" / "char_cache.tsv"
+    old_rows, medians = [], None
+    if wanted and tsv.is_file():  # the medians are roster-wide: take them from the last full measurement
+        with open(tsv, encoding="utf-8", newline="") as fh:
+            reader = csv.reader(fh, delimiter="\t")
+            head = next(reader, [])
+            old_rows = [r for r in reader if r]
+        if "big_h" in head:
+            fi, bi = head.index("fight_h"), head.index("big_h")
+            fhs = [float(r[fi]) for r in old_rows if len(r) > bi and float(r[fi]) > 0]
+            bhs = [float(r[bi]) for r in old_rows if len(r) > bi and float(r[bi]) > 0]
+            if fhs and bhs:
+                medians = (statistics.median(fhs), statistics.median(bhs))
+    if wanted and medians is None:
+        print("no char_cache.tsv with a big_h column yet: measuring the whole roster for the medians")
+    if medians:
+        chars = [(r, o) for r, o in chars if selected(o)]
     data = []
     for routed, orig in chars:
         try:
@@ -560,8 +522,11 @@ def main():
         data.append(c)
         if len(data) % 200 == 0:
             print(len(data), "measured", flush=True)
-    M = statistics.median([c["fh"] for c in data if c["fh"] > 0])
-    TB = statistics.median([c["bigh"] for c in data if c["bigh"] > 0])
+    if medians:
+        M, TB = medians
+    else:
+        M = statistics.median([c["fh"] for c in data if c["fh"] > 0])
+        TB = statistics.median([c["bigh"] for c in data if c["bigh"] > 0])
     rows = []
     for c in data:
         name = Path(c["orig"]).parent.name.lower()
@@ -639,17 +604,21 @@ def main():
             if c["ps"] is None:
                 info.append(f"portraitscale = {ps:.6g} {TAG} (lifebar face size unchanged)")
         rows.append([c["orig"], f"{fh:.1f}", "giant" if giant else "", f"{f:.3f}", f"{lc0[0]}", f"{lc1[0]}",
-                     f"{rb:.3f}", f"{rc:.3f}", ",".join(f"{g},{n}" for g, n in sprites)])
-        if a.measure or not any(o.strip().lower() in c["orig"].lower() for o in a.only.split(",")):
+                     f"{rb:.3f}", f"{rc:.3f}", ",".join(f"{g},{n}" for g, n in sprites), f"{c['bigh']:.1f}"])
+        if a.measure or not selected(c["orig"]):
             continue
         out_def = FIX / Path(*Path(c["orig"]).parts[1:])
         out_def.parent.mkdir(parents=True, exist_ok=True)
         out_def.write_bytes(overlay_text(c["routed"], c["orig"], info).encode("utf-8"))
         if sprites:
             write_sff(out_def.with_name(out_def.stem + "_preload.sff"), sprites, c["pnodes"], c["v2"])
-    with open(ROOT / "woo" / "roster" / "char_cache.tsv", "w", newline="", encoding="utf-8") as fh:
+    if medians:  # partial run: replace the measured characters' rows, keep the rest of the roster
+        done = {r[0].lower() for r in rows}
+        rows = [r for r in old_rows if r[0].lower() not in done] + rows
+    with open(tsv, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh, delimiter="\t")
-        w.writerow(["def", "fight_h", "giant", "size_factor", "lc_x", "new_lc_x", "big_resample", "cell_resample", "cached"])
+        w.writerow(["def", "fight_h", "giant", "size_factor", "lc_x", "new_lc_x", "big_resample", "cell_resample", "cached",
+                    "big_h"])
         w.writerows(rows)
     resized = [r for r in rows if r[3] != "1.000"]
     print(f"median fight height {M:.0f}, median big portrait {TB:.0f}px; {len(rows)} chars, "

@@ -7,7 +7,11 @@ copy it into chars/, add its line to woo/pack_src/select.def, re-run this.
 re-copies the motif, lifebars and missing fonts, and links chars/stages/sound only if they are absent.
 Never writes into the MUGEN folder.
 
-usage: python setup_ikemen.py [--mugen DIR] [--next DIR]
+data/select.def is regenerated only when its content changes; the previous file is copied to
+woo/rollback/ first. If data/select.def was edited after this tool last wrote it (select_order.py --write
+sorts it), the run stops before touching it; --force replaces it anyway (still with the backup).
+
+usage: python setup_ikemen.py [--mugen DIR] [--next DIR] [--force]
 """
 import argparse
 import re
@@ -19,6 +23,7 @@ from pathlib import Path
 ap = argparse.ArgumentParser()
 ap.add_argument("--mugen", default=None)  # optional source pack (e.g. a MUGEN install); the install runs without it
 ap.add_argument("--next", default=str(Path(__file__).resolve().parents[2]))
+ap.add_argument("--force", action="store_true", help="replace a data/select.def edited after the last run")
 args = ap.parse_args()
 MUGEN, NEXT = (Path(args.mugen) if args.mugen else None), Path(args.next)
 if MUGEN and not MUGEN.is_dir():
@@ -32,16 +37,9 @@ DATA_FILES = ["Logo.sff", "logo.def", "Main_Menu.def", "Main_Menu.sff", "common.
 DATA_DIRS = ["mugen1", "LIFEBARS"]
 
 
-def is_junction(p: Path) -> bool:
-    try:
-        return p.is_junction()
-    except AttributeError:  # Python < 3.12
-        return p.is_symlink()
-
-
 def junction(name: str) -> None:
     link, target = NEXT / name, MUGEN / name
-    if is_junction(link):
+    if link.is_junction():
         return
     if link.exists():
         if any(link.iterdir()) and (NEXT / f"{name}_samples").exists():
@@ -87,7 +85,8 @@ else:
     missing = [n for n in ("chars", "stages", "sound", "font", *(f"data/{x}" for x in DATA_DIRS + DATA_FILES), SRC_SEL)
                if not (NEXT / n).exists()]
     if missing:
-        raise SystemExit(f"standalone rebuild needs {missing}; pass --mugen DIR to pull them from a pack")
+        raise SystemExit(f"standalone rebuild needs {missing}; pass --mugen DIR to pull them from a pack "
+                         "(woo/pack_src/select.def is the roster list: a copy of data/select.def works as a start)")
 
 # ---------------------------------------------------------------- motif: MUGEN vs Ikemen semantics
 # MUGEN reads only the first value of cell.spacing and uses it for both axes; Ikemen reads x,y.
@@ -114,6 +113,7 @@ if txt2 != txt:
 sys.path.insert(0, str(Path(__file__).parent))
 import font_rgba  # noqa: E402
 import logo_en  # noqa: E402
+import woolib  # noqa: E402
 # Startup splash: the pack's slides are Portuguese; use the English controls slide (woo/tools/logo_en.py).
 logo_en.build()
 txt = sysdef.read_text(encoding="latin-1")
@@ -143,11 +143,7 @@ CRITICAL = {"sprite", "anim", "cmd", "cns", "st", "stcommon"} | {f"st{i}" for i 
 PATH_KEYS = CRITICAL | {"sound"} | {f"pal{i}" for i in range(1, 13)}
 
 
-def ikemen_decode(b: bytes) -> str:
-    try:
-        return b.decode("utf-8")
-    except UnicodeDecodeError:
-        return b.decode("shift_jis", errors="replace")
+ikemen_decode = woolib.ik_decode
 
 
 def def_files(raw: bytes):
@@ -208,25 +204,13 @@ def check_char(def_rel: str):
         return "ok", ""
     if not latin_ok:
         return "broken", "missing " + ",".join(bad)
-    # UTF-8 overlay that points back at the original folder
+    # UTF-8 overlay that points back at the original folder (paths not in it - data/ or root - stay as is)
     rel_dir = Path(def_rel).parent  # chars/<...>
     out_dir = FIX / Path(*rel_dir.parts[1:])
     up = "../" * (len(rel_dir.parts))  # back to NEXT from chars_fix/<...>
-    text = raw.decode("latin-1")
-    lines = []
-    in_files = False
-    for ln in text.splitlines():
-        s = ln.strip()
-        if s.startswith("["):
-            in_files = s.lower().startswith("[files]")
-        elif in_files and "=" in s and not s.startswith(";"):
-            k, v = s.split("=", 1)
-            v = swap.get(k.strip().lower(), v.split(";", 1)[0].strip().strip('"'))
-            if k.strip().lower() in PATH_KEYS and v and (defp.parent / v).exists():
-                ln = f"{k.strip()} = {up}{rel_dir.as_posix()}/{v}"  # else data/ or root: keep as is
-        lines.append(ln)
+    values = {k: f"{up}{rel_dir.as_posix()}/{v}" for k, v in swap.items() if (defp.parent / v).exists()}
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / defp.name).write_text("\r\n".join(lines), encoding="utf-8")
+    woolib.write_lines(out_dir / defp.name, woolib.overlay_lines(defp, def_rel, None, values=values, keys=PATH_KEYS))
     return "fixed", "chars_fix/" + (out_dir / defp.name).relative_to(FIX).as_posix()
 
 
@@ -242,9 +226,16 @@ def resolve_entry(entry: str):
 
 
 # select.def: MUGEN file with `empty` -> skipslot (same grid layout), unloadable characters
-# -> skipslot or their chars_fix overlay, written as UTF-8 so non-ASCII paths open.
-src = SRC_SEL.read_bytes().decode("latin-1")
-lines = src.split("\r\n")
+# -> skipslot or their chars_fix overlay, written as UTF-8 so non-ASCII paths open. The snapshot is read as
+# UTF-8 when it is (a re-snapshot of an earlier output), else Latin-1, so UTF-8 bytes are never encoded twice.
+src = SRC_SEL.read_bytes()
+try:
+    src = src.decode("utf-8")
+except UnicodeDecodeError:
+    src = src.decode("latin-1")
+# CRLF or LF snapshots alike (an LF file split on CRLF was one line: nothing checked). Only CR/LF break a
+# line: str.splitlines() would also split at a Latin-1 0x85 in a comment and shift every grid cell after it.
+lines = woolib.split_lines(src)
 n_empty, report, section = 0, [], ""
 for i, ln in enumerate(lines):
     s = ln.split(";", 1)[0].strip()
@@ -280,9 +271,13 @@ sel = NEXT / "data" / "select.def"
 if sel.exists() and not (ORIG / "select.def").exists():
     ORIG.mkdir(parents=True, exist_ok=True)
     shutil.copy2(sel, ORIG / "select.def")
-sel.write_bytes("\r\n".join(lines).encode("utf-8"))
+try:
+    state = woolib.guarded_replace(sel, "\r\n".join(lines).encode("utf-8"), SRC_SEL, NEXT / "woo" / "rollback",
+                                   NEXT / "woo" / "roster" / "select_written.sha256", force=args.force)
+except RuntimeError as ex:
+    raise SystemExit(f"data/select.def left unchanged: {ex}")
 (NEXT / "woo" / "roster").mkdir(parents=True, exist_ok=True)
 (NEXT / "woo" / "roster" / "select_fixes.tsv").write_text("\n".join(report) + "\n", encoding="utf-8")
-print(f"select.def written (UTF-8): {n_empty} empty -> skipslot, "
+print(f"select.def {state} (UTF-8): {n_empty} empty -> skipslot, "
       f"{sum(r.startswith('fixed') for r in report)} overlay defs, "
       f"{sum(r.startswith('broken') for r in report)} unloadable -> skipslot (woo/roster/select_fixes.tsv)")

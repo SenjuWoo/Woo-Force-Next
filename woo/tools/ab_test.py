@@ -4,13 +4,13 @@ usage: python ab_test.py [--n 12] [--seed 1] [--speed 4] [--rounds 2] [--chars "
 Prints per-match round wins and a total. Appends results to woo/logs/ab_results.tsv.
 """
 import argparse
-import csv
 import random
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+import woolib
 from match_results import checked_result
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,8 +25,7 @@ ap.add_argument("--chars", default="")
 ap.add_argument("--mode", default="overmind", choices=["overmind", "pilot"])
 a = ap.parse_args()
 
-rows = [r for r in csv.DictReader(open(ROOT / "woo" / "roster" / "summary.csv", encoding="utf-8"))
-        if r["display"] != "FAILED" and r["ai"] != "none" and int(r["moves"]) >= 5]
+rows = [r for r in woolib.load_summary(ROOT) if r["ai"] != "none" and int(r["moves"]) >= 5]
 picks = a.chars.split(",") if a.chars else [r["def"] for r in random.Random(a.seed).sample(rows, a.n)]
 if not picks:
     ap.error("at least one match is required")

@@ -8,16 +8,18 @@ Codes
   sff1_linked_base     SFF v1 whose sprite 0,0 is a link: Ikemen's v1 loader reads the shared
                        base palette from 0,0, so faces/palettes can come out wrong (Cell Max)
   act_bad              pal1 .act is missing, the wrong size, or nearly one colour
-  giant                xscale/yscale >= 1.5 (boss-sized; camera and spacing look odd)
+  giant                profile xscale >= 1.5 (boss-sized; camera and spacing look odd)
   no_moves             no usable move found (the brain cannot pilot it; own AI only)
   no_ai_no_moves       no AI and no moves: it will stand still
-usage: python health_scan.py [--root "S:\\Woo Force Next"]
+usage: python health_scan.py [--root DIR]      (default: the folder this tool is installed in)
 """
 import argparse
 import csv
 import json
 import struct
 from pathlib import Path
+
+import woolib
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
@@ -26,16 +28,7 @@ ROOT = Path(a.root)
 
 
 def def_files(defp: Path):
-    out, on = {}, False
-    for ln in defp.read_bytes().splitlines():
-        s = ln.split(b";", 1)[0].strip()
-        if s.startswith(b"["):
-            on = s.lower().startswith(b"[files]")
-            continue
-        if on and b"=" in s:
-            k, v = s.split(b"=", 1)
-            out.setdefault(k.strip().lower().decode("latin-1"), v.strip().strip(b'"').decode("utf-8", "replace"))
-    return out
+    return woolib.def_files(defp, encoding="utf-8", errors="replace")  # overlay defs are UTF-8
 
 
 def sff_info(p: Path):

@@ -5,7 +5,8 @@ portraits 9000,0 (cell) and 9000,1 (big) sizes. Converted to the units the engin
   fight height (320-wide stage units) = axis_y(0,0) * yscale * 320 / localcoord_x
   select big portrait (motif px)      = h(9000,1) * p1.face.scale * motif_x / localcoord_x   (start.lua 725)
   select cell portrait (motif px)     = h(9000,0) * portrait.scale * motif_x / localcoord_x
-Output: woo/roster/sizes.csv (+ the medians printed).
+Output: woo/roster/sizes.csv (+ the medians printed). Superseded by char_cache.py --measure
+(woo/roster/char_cache.tsv), which select_order.py and the overlays use; kept for the extra portrait columns.
 
 usage: python size_scan.py
 """
@@ -15,41 +16,15 @@ import statistics
 import struct
 from pathlib import Path
 
+import woolib
+from woolib import ini, stand_sprite
+
 ROOT = Path(__file__).resolve().parents[2]
 MOTIF_X, FACE_SCALE, CELL_SCALE = 1280, 0.98, 0.18  # data/mugen1/system.def
 
 
 def roster():
-    out, sec = [], ""
-    for ln in (ROOT / "data" / "select.def").read_text(encoding="utf-8").splitlines():
-        s = ln.split(";", 1)[0].strip()
-        if s.startswith("["):
-            sec = s.lower()
-            continue
-        if sec != "[characters]" or not s:
-            continue
-        e = s.split(",")[0].strip().replace("\\", "/")
-        if e.lower() in ("randomselect", "skipslot", "dummyslot", "empty"):
-            continue
-        if not e.lower().endswith(".def"):
-            e = f"{e}/{Path(e).name}.def"
-        if not e.lower().startswith(("chars/", "chars_fix/")):
-            e = "chars/" + e
-        out.append(e)
-    return list(dict.fromkeys(out))
-
-
-def ini(text: str, section: str):
-    out, on = {}, False
-    for ln in text.splitlines():
-        s = ln.split(";", 1)[0].strip()
-        if s.startswith("["):
-            on = s.lower() == f"[{section}]"
-            continue
-        if on and "=" in s:
-            k, v = s.split("=", 1)
-            out.setdefault(k.strip().lower(), v.strip().strip('"'))
-    return out
+    return woolib.select_defs(ROOT / "data" / "select.def")
 
 
 def sprite_dims(sff: Path, want):
@@ -85,21 +60,6 @@ def sprite_dims(sff: Path, want):
     return out
 
 
-def stand_sprite(air: Path):
-    """First frame sprite of action 0 (the stand animation); falls back to 0,0."""
-    if air.is_file():
-        on = False
-        for ln in air.read_bytes().decode("latin-1").splitlines():
-            t = ln.split(";", 1)[0].strip()
-            if t.lower().startswith("[begin action"):
-                on = re.sub(r"\s+", " ", t.lower()).rstrip("]").split(" ")[-1] == "0"
-                continue
-            if on and re.match(r"^-?\d+\s*,\s*-?\d+\s*,", t):
-                g, n = (int(x) for x in t.split(",")[:2])
-                return (g, n) if g >= 0 and n >= 0 else (0, 0)
-    return (0, 0)
-
-
 def measure(def_rel: str):
     dp = ROOT / def_rel
     t = dp.read_bytes().decode("latin-1")
@@ -110,11 +70,12 @@ def measure(def_rel: str):
     cns = dp.parent / files.get("cns", "")
     if cns.is_file():
         size = ini(cns.read_bytes().decode("latin-1"), "size")
-        try:
-            xs = float(re.findall(r"-?[\d.]+", size.get("xscale", "1"))[0])
-            ys = float(re.findall(r"-?[\d.]+", size.get("yscale", "1"))[0])
-        except (IndexError, ValueError):
-            pass
+        for key in ("xscale", "yscale"):  # each on its own: a bad xscale must not leave yscale at 1.0
+            try:
+                v = float(re.findall(r"-?[\d.]+", size.get(key, "1"))[0])
+            except (IndexError, ValueError):
+                continue
+            xs, ys = (v, ys) if key == "xscale" else (xs, v)
     sff = dp.parent / files.get("sprite", "")
     sg = stand_sprite(dp.parent / files.get("anim", ""))
     d = sprite_dims(sff, {sg, (9000, 0), (9000, 1)}) if sff.is_file() else {}
