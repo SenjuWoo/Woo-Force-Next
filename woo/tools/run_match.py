@@ -47,6 +47,8 @@ ap.add_argument("--visible", action="store_true", help="leave sound on and the w
 ap.add_argument("--box", default="", help="sandbox folder name (default: the log's stem)")
 ap.add_argument("--tmode1", default="", help="side 1 team mode: 0 single, 1 simul, 2 turns, 3 tag")
 ap.add_argument("--tmode2", default="", help="side 2 team mode")
+ap.add_argument("--framerate", type=int, default=60,
+                help="render frame rate (the player's config may run far above the 60 logic ticks)")
 ap.add_argument("--seed", default="", help="seed the brain's and the clash director's dice (-woo.seed)")
 ap.add_argument("--clash", action="store_true", help="play the match in Clash Watch (-woo.clash 1)")
 ap.add_argument("--keep-rivalry", action="store_true",
@@ -95,7 +97,7 @@ if a.module:
 # tests are independent of the player's display settings (crop boxes assume 1920x1080)
 setting("GameWidth", 1920)
 setting("GameHeight", 1080)
-setting("Framerate", 60)
+setting("Framerate", a.framerate)
 setting("Fullscreen", 0)
 setting("ScreenshotFolder", f"{rel}/shots/")
 if not (a.shot or a.shot1 or a.visible):

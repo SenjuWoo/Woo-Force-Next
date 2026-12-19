@@ -1,6 +1,6 @@
 -- Clash Watch rules core: unit tests and a headless balance check.
 -- Run from the repository root with Lua 5.1:  lua5.1 tests/test_clash.lua   (or .tools/bin/glua.exe)
--- The rules file is pure Lua; nothing here needs the engine.
+-- The rules file is pure Lua; the presentation checks stub the engine draw calls, so nothing here needs the engine.
 local R = dofile('external/mods/woo_clash_rules.lua')
 
 local failures = {}
@@ -302,6 +302,85 @@ local seenF = {}
 for _, e in ipairs(filled) do check('fill.unique_' .. e.key, not seenF[e.key]) seenF[e.key] = true end
 local small = R.fillTeam({pool[1]}, {pool[1], pool[2]}, 6, R.rng(5))
 check('fill.short_pool', #small == 2)
+
+-- tactical formation: roles order the line, the hurt and shaken fall back, momentum moves the front
+local function fUnit(pn, side, persona, tier)
+	return R.newUnit({pn = pn, side = side, prof = {persona = persona, tier = tier or 3}})
+end
+local fu = {fUnit(1, 1, 'zoner'), fUnit(3, 1, 'rushdown'), fUnit(5, 1, 'tactician'), fUnit(7, 1, 'berserker'),
+	fUnit(9, 1, 'warrior'), fUnit(11, 1, 'trickster'),
+	fUnit(2, 2, 'brawler'), fUnit(4, 2, 'zoner'), fUnit(6, 2, 'rushdown'), fUnit(8, 2, 'warrior'), fUnit(10, 2, 'tactician'), fUnit(12, 2, 'effortless')}
+local SF = R.newFight(fu, 9)
+local F1 = R.formation(SF, 1)
+check('form.rushdown_ahead_of_zoner', F1[3].d < F1[1].d, F1[3].d .. ' ' .. F1[1].d)
+local ds, nFront = {}, 0
+for _, p in pairs(F1) do ds[#ds + 1] = p.d if p.rank == 1 then nFront = nFront + 1 end end
+table.sort(ds)
+check('form.six_places', #ds == 6)
+check('form.three_front', nFront == 3, tostring(nFront))
+for i = 2, #ds do check('form.spaced_' .. i, ds[i] - ds[i - 1] >= 36, string.format('%.1f', ds[i] - ds[i - 1])) end
+check('form.fits_stage', ds[#ds] <= 300, tostring(ds[#ds]))
+check('form.open_centre', ds[1] >= R.FORM.frontMin, tostring(ds[1]))
+local rush = SF.byPn[3]
+rush.hp = rush.hpMax * 0.3
+rush.stagger = SF.turn
+local F1b = R.formation(SF, 1)
+check('form.hurt_falls_back', F1b[3].d > F1[3].d, F1b[3].d .. ' ' .. F1[3].d)
+rush.hp, rush.stagger = rush.hpMax, nil
+local before = R.formation(SF, 2)[6].d
+for _, u in ipairs(SF.sides[2]) do u.morale = 30 end
+local after = R.formation(SF, 2)[6].d
+check('form.momentum_presses_forward', after < before, after .. ' ' .. before)
+check('form.front_floor', after >= R.FORM.frontMin)
+for _, u in ipairs(SF.sides[1]) do u.morale = 0 end
+for _, u in ipairs(SF.sides[2]) do u.morale = 60 end
+local worst = 0
+for _, p in pairs(R.formation(SF, 1)) do worst = math.max(worst, p.d) end
+check('form.giving_ground_fits_stage', worst <= R.FORM.reach, tostring(worst))
+SF.byPn[2].dead = true
+local F2 = R.formation(SF, 2)
+check('form.dead_left_out', F2[2] == nil)
+local solo = R.newFight({fUnit(1, 1, 'zoner'), fUnit(2, 2, 'zoner')}, 3)
+check('form.duel', R.formation(solo, 1)[1].d == R.FORM.solo)
+
+-- presentation layer: a screen flash stamped on round 1's clock must not cover round 2 (V.now restarts each
+-- round; the stale stamp gave a negative age and an alpha far past 255, a full-screen white or grey band)
+do
+	local V = dofile('external/mods/woo_clash_show.lua')
+	local drawn = {}
+	V.rect = function(key, x1, y1, x2, y2, col, a) drawn[key] = a end
+	V.text = function() end
+	V.shadow = function() end
+	local function flashAt(now)
+		for k in pairs(drawn) do drawn[k] = nil end
+		V.draw(now)
+		return drawn.flash
+	end
+	V.flashT = 1600
+	check('show.stale_flash_hidden', flashAt(5) == nil, tostring(drawn.flash))
+	V.reset()
+	check('show.reset_clears_flash', V.flashT < 0)
+	V.flashT = 3
+	local a = flashAt(5)
+	check('show.fresh_flash', a and a > 0 and a <= 110, tostring(a))
+	check('show.flash_ends', flashAt(20) == nil)
+
+	-- two call-outs on one spot stack instead of overprinting; a tracked one follows its fighter
+	V.reset()
+	local ys = {}
+	V.shadow = function(key, size, str, x, y) ys[str] = {x, y} end
+	local fx = 200
+	V.now = 0
+	V.pop({text = 'STAGGER', size = 30, sx = 200, sy = 150, track = function() return fx, 150 end})
+	V.pop({text = 'STAGGERED - no action', size = 30, sx = 200, sy = 150})
+	for t = 1, 20 do flashAt(t) end
+	local a1, a2 = ys['STAGGER'], ys['STAGGERED - no action']
+	check('show.pops_stack', a1 and a2 and math.abs(a1[2] - a2[2]) >= 27, a1 and a2 and (a1[2] .. ' ' .. a2[2]) or 'missing')
+	local x0 = a1 and a1[1]
+	fx = 260
+	flashAt(21)
+	check('show.pop_tracks', ys['STAGGER'] and x0 and ys['STAGGER'][1] > x0, tostring(ys['STAGGER'] and ys['STAGGER'][1]))
+end
 
 if #failures > 0 then
 	print('CLASH TESTS FAILED: ' .. #failures)

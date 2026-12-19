@@ -5,6 +5,49 @@ with `-beta.N` pre-releases. While the project is BETA (0.x), any release may ch
 
 ## [Unreleased]
 
+## [0.10.0-beta.2] - 2026-12-19
+
+Upgrade release for the 0.9.0-beta.1 full game (install it over beta.1, beta.2 or 0.10.0-beta.1). Clash Watch fixes: no flicker,
+no grey band after round 1, no fighters stuck inside each other, and a fight that moves like a battle.
+
+### Fixed
+- **Clash Watch overlay flickered** on monitors running the game above 60 frames a second. The engine runs Lua at 60 logic
+  ticks a second and clears the overlay after every drawn frame, so at `Framerate = 280` the HUD, captions and letterbox showed
+  on about one frame in five. While the director owns a fight it now renders at the logic rate (in memory, never saved) and
+  gives the player's frame rate back on pause and at the round end.
+- **Grey or white band over the screen from round 2.** The screen-flash timer kept round 1's clock after the overlay clock
+  restarted, so the flash was drawn at an alpha far past full until the new round caught up. The clock resets every round and
+  a flash from an earlier round is never drawn.
+- **Dark band at the bottom of zoomed shots.** The camera framing assumed a zoom about the screen centre; the engine zooms about
+  the ground line. Shots now put the fighters' feet at 78% of the screen height and never show the area under the stage floor.
+- **Fighters clipping into each other after a clash.** A dash now ends with a hard stop instead of sliding on its momentum,
+  spacing corrections slide over a few ticks instead of jumping, and a fighter left standing in an enemy's space eases back to
+  its own side.
+- **Fighters running into each other and freezing in place.** The director's Lua state changes into common states (run, idle,
+  hop back, guard) did nothing for characters that inherit those states, and a fighter it put back to idle had no control, so
+  most walks and runs never started: fighters stood still or slid in their stance, jammed in crowds and shoved each other.
+  Common states now go through `selfState`, idle gives control back and a run takes it, a fighter on its way passes through
+  the others instead of pushing, and a stalled move slides the right way (it used to push a fighter backing off forward).
+- **Call-outs drifting off the fighters while the camera moved.** The overlay mirrored the engine's zoom easing backwards (18% a
+  tick against the camera's 82%); both now ease 12% a tick.
+
+### Changed
+- **Tactical formation with an open arena.** Each turn a side lines up by role (rushdown and berserker in front, zoners and
+  tacticians behind), pulls hurt, staggered and panicking fighters back, and presses forward or gives ground with the morale
+  balance. Four or more a side form two ranks. The lines hold back from the centre, so every exchange plays in open space.
+- **Fighters walk and run.** They walk short ways with their own walk animations and run long ones with their own runs, facing
+  the way they go. The two fighters of an exchange step out of their lines to marks either side of the centre, then dash in
+  and meet there; everyone else holds the line and watches. Scenes no longer wait for everyone to settle: the next scene opens
+  while the last fighters go home, so the long pauses between exchanges are gone. Fighters recoil from a lost clash beat and
+  shift their footing between scenes.
+- **Smoother, clearer camera.** The camera eases in, out and along (12% a tick instead of 82%), frames everyone in the shot,
+  and the name of each fighter in an exchange rides over its head. The wide turn shot shows target names only while six or
+  fewer fighters stand, so a 6v6 turn card is no longer a wall of text.
+- Speed dice and target names over the fighters follow them as they move; call-outs on one spot stack instead of printing over
+  each other.
+- Clash Watch director 0.3.0. `clash_check.py --show` takes `--rounds` and `--framerate`; `run_match.py` takes `--framerate`.
+  New test aids: `WOO_CLASH_POSLOG` (positions and states every n ticks) and `WOO_CLASH_FILM` (a frame every n ticks).
+
 ## [0.10.0-beta.1] - 2026-12-04
 
 Upgrade release for the 0.9.0-beta.1 full game (install it over beta.1 or beta.2). Adds Clash Watch, a mind for the brain (morale, team

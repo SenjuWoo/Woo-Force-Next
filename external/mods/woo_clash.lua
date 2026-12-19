@@ -20,7 +20,7 @@ Fails open: any error logs " CLASH ERROR ", hands every fighter back and the rou
 watch fight. Every scene has a tick budget; a stuck scene is cut and the ledger result still stands.
 ]]
 
-local VERSION = '0.2.0'
+local VERSION = '0.3.0'
 
 local function req(name, path)
 	local ok, m = pcall(require, name)
@@ -56,6 +56,7 @@ local playSnd, receivedHits, ctrl, alive, life, setLife = proxy('playSnd'), prox
 	proxy('alive'), proxy('life'), proxy('setLife')
 local setGameSpeed, setTime, screenshot = proxy('setGameSpeed'), proxy('setTime'), proxy('screenshot')
 local stateNo = proxy('stateNo')
+local mapGet, gameOption, modifyGameOption = proxy('map'), proxy('gameOption'), proxy('modifyGameOption')
 -- resume a scene, serving its engine calls, until it waits for the next tick or ends
 local function resumeScene(co, arg)
 	local r = {coroutine.resume(co, arg)}
@@ -77,10 +78,21 @@ local DEAD_INPUT_SLOT = 8
 local ROSTER_DIR = 'woo/roster/chars/'
 local MAPS = {'_wc_on', '_wc_mv', '_wc_vx', '_wc_turn', '_wc_inv', '_wc_noko', '_wc_kill', '_wc_ai', '_wc_dim',
 	'_wc_tint', '_wc_fl', '_wc_spk', '_wc_cond', '_wc_tf', '_wc_zs', '_wc_bg', '_wc_shk', '_wc_hs', '_wc_team',
-	'_wc_home', '_wc_hx', '_wc_hv', '_wc_back'}
+	'_wc_home', '_wc_hx', '_wc_hv', '_wc_back', '_wc_wx', '_wc_stop', '_wc_kb', '_wc_np'}
 -- common states every character has (selfStateNoExist only sees a character's own states)
 local COMMON = {[0] = true, [10] = true, [11] = true, [12] = true, [20] = true, [40] = true, [100] = true,
 	[105] = true, [120] = true, [130] = true, [131] = true, [132] = true, [140] = true}
+-- The engine's Lua changeState only enters a state the character defines itself, and does nothing for a common
+-- state (run, hop back, idle, guard) the character inherits. Those go through selfState, which reaches common
+-- states but sets control; only idle and walk keep it (a run with control turns back into a walk).
+local rawChangeState = changeState
+changeState = function(st)
+	if rawChangeState(st) then return true end
+	if not COMMON[st] then return false end
+	selfState(st)
+	if st ~= 0 and st ~= 20 then mapSet('_woo_ctrl', -1) end
+	return true
+end
 
 -- ------------------------------------------------------------------ log (one handle, buffered per scene)
 local LOG_PATH = getCommandLineValue('-woo.log') or 'woo/logs/brain.log'
@@ -149,7 +161,10 @@ end
 local function stand(pn)
 	player(pn)
 	if not ownState(pn) then selfState(0) return end
-	if moveType() ~= 'H' and stateType() ~= 'L' then changeState(0) end
+	if moveType() ~= 'H' and stateType() ~= 'L' then
+		changeState(0)
+		mapSet('_woo_ctrl', 1) -- idle with control, as the state's own entry would give: held input walks again
+	end
 end
 local function face(pn, other)
 	local d = sx(other) - sx(pn)
@@ -240,6 +255,35 @@ local function buildFighters()
 	return list
 end
 
+-- The overlay is drawn by loop(), which runs on logic ticks only, and the engine empties the Lua draw queue
+-- on every rendered frame. With a render frame rate above the logic rate (config Framerate 144-280 is common)
+-- the HUD, banners and letterbox would show on one frame in two to five: a flashing overlay and grey-looking
+-- bars. While the director owns the fight the render rate is pinned to the logic rate (an in-memory option,
+-- never written to config.ini) and put back on release and while the pause menu is open.
+local function logicFps()
+	local ok1, sp = pcall(gameOption, 'Options.GameSpeed')
+	local ok2, st = pcall(gameOption, 'Options.GameSpeedStep')
+	sp, st = ok1 and tonumber(sp) or 0, ok2 and tonumber(st) or 5
+	return max(1, floor(60 + sp * st))
+end
+local function pinFramerate(on)
+	if not gameOption or not modifyGameOption then return end
+	if on then
+		if D.fpsPinned then return end
+		local ok, v = pcall(gameOption, 'Video.Framerate')
+		local want = logicFps()
+		v = ok and tonumber(v) or nil
+		if v and v ~= want and pcall(modifyGameOption, 'Video.Framerate', want) then
+			D.fps0, D.fpsPinned = v, true
+			log(string.format('render frame rate pinned to %d (config %d) while the director owns the fight', want, v))
+		end
+	elseif D.fpsPinned then
+		pcall(modifyGameOption, 'Video.Framerate', D.fps0)
+		D.fpsPinned, D.fps0 = false, nil
+	end
+end
+D.pinFramerate = pinFramerate
+
 local function freeze(e)
 	player(e.pn)
 	if aiLevel() ~= 0 then setAILevel(0) end
@@ -282,6 +326,8 @@ local function take()
 	D.owned = true
 	D.t, D.scenes, D.watchdogs, D.killQ, D.co = 0, 0, 0, {}, nil
 	D.holds, D.faultDone = 0, false
+	D.shotN = nil -- test shots count per round, so a later round is framed too
+	D.vrng = R.rng((seedFor() or 1) + 7919) -- staging only (idle shuffles); the ledger keeps its own dice
 	D.prof = {sum = 0, n = 0, max = 0, slow = 0, ph = {}, slowAt = {}}
 	D.speed0 = D.speed0 or (gameOption and gameOption('Options.GameSpeed')) or 0
 	D.slowUntil = nil
@@ -289,6 +335,7 @@ local function take()
 	V.reset()
 	V.prewarm() -- first use of a font size costs a frame or more; pay it here, before the first scene
 	V.now = 0
+	pinFramerate(true)
 	-- the team HUD replaces the engine's fight screen (bars, timer, combo counters) while the director owns
 	-- the fight; restored on release, before the KO and win screens
 	if setFightScreenElements then pcall(setFightScreenElements, {active = false, bars = false}) D.barsHidden = true end
@@ -332,6 +379,7 @@ local function release(why)
 		end
 	end
 	if D.barsHidden and setFightScreenElements then pcall(setFightScreenElements, {active = true, bars = true}) D.barsHidden = false end
+	pinFramerate(false)
 	if setGameSpeed then setGameSpeed(D.speed0 or 0) end
 	D.owned, D.co = false, nil
 	if woo_brain then woo_brain.director = nil end
@@ -370,6 +418,7 @@ local function conductor()
 end
 
 local aimZoom -- defined with the zoom helpers below
+local walkTick, ambient, separate -- defined with the walking helpers below
 local function sync()
 	local killing = #D.killQ > 0
 	local cond = conductor()
@@ -382,6 +431,7 @@ local function sync()
 			freeze(e)
 			if e.attached then mapSet('_wc_team', e.side) end
 			mapSet('_wc_back', (e.back and not e.inScene and not e.u.dead) and 1 or 0)
+			mapSet('_wc_np', (e.walkX and not e.u.dead) and 1 or 0)
 			if e.held then
 				if life() ~= 1 and alive() then setLife(1) end
 				if stateNo() ~= 5150 and ownState(pn) then selfState(5150) end
@@ -419,6 +469,25 @@ local function sync()
 			P.speed, P.acted, P.focus = e.u.speed, e.u.acted, e.inScene
 		end
 	end
+	for _, pn in ipairs(D.order) do
+		local e = D.E[pn]
+		if e.walkX then walkTick(pn, e) end
+	end
+	ambient()
+	separate()
+	-- Test aid: WOO_CLASH_POSLOG = n logs every fighter's world x, state and walk target every n ticks
+	local PL = tonumber(WOO_CLASH_POSLOG or '')
+	if PL and D.t % PL == 0 then
+		local parts = {}
+		for _, pn in ipairs(D.order) do
+			local e = D.E[pn]
+			if player(pn) and not e.u.dead then
+				parts[#parts + 1] = string.format('P%d:%d%s%s@%.0f%s', pn, e.side, e.inScene and '*' or '', e.walkRun and 'R' or '',
+					(tonumber(mapGet('_wc_wx')) or 0) / e.scale, e.walkX and string.format('>%.0f', e.walkX) or '') .. '/' .. stateNo() .. (facing() > 0 and 'r' or 'l') .. (ctrl() and 'c' or '') .. (e.walkT and ('t' .. e.walkT) or '') .. (e.walkKeys and 'k' or '')
+			end
+		end
+		log('pos ' .. D.t .. ' scene ' .. (D.scenes or 0) .. ' ' .. table.concat(parts, ' '))
+	end
 end
 
 -- screen-wide effects through the conductor
@@ -441,7 +510,6 @@ end
 -- area below the stage floor.
 local function zoomOn(pns, scale)
 	D.zoomPns, D.zoomS = pns, scale
-	V.zoom.tz = scale
 end
 local function zoomOff()
 	D.zoomPns, D.zoomT = nil, nil
@@ -450,23 +518,44 @@ end
 aimZoom = function()
 	local pns = D.zoomPns
 	if not pns then D.zoomT = nil return end
-	local mx, my, n = 0, 0, 0
+	local lo, hi, my, n = math.huge, -math.huge, 0, 0
 	for _, pn in ipairs(pns) do
-		if player(pn) and not (D.E[pn] and D.E[pn].u.dead) then mx, my, n = mx + screenPosX(), my + screenPosY(), n + 1 end
+		if player(pn) and not (D.E[pn] and D.E[pn].u.dead) then
+			local x = screenPosX()
+			lo, hi, my, n = min(lo, x), max(hi, x), my + screenPosY(), n + 1
+		end
 	end
 	if n == 0 then return end
-	mx, my = mx / n, my / n
+	my = my / n
+	local mx = (lo + hi) / 2
 	local G = V.G
 	local cz = cameraZoom() or 1
 	if cz <= 0 then cz = 1 end
 	local gx = mx - G.W / 2
-	local gy = clamp((my - 70) - G.H / 2, -80, 24) -- a little below centre stays above the floor's edge (the letterbox covers the rest)
 	-- team fights pull the camera wide (more stage units on screen), so the shot zooms in further to keep
-	-- the pair the same size as in a 1v1 (about 470 units wide at the default camera)
+	-- the pair the same size as in a 1v1 (about 470 units wide at the default camera); everyone in the shot
+	-- stays in it (their extent plus a body width each side)
 	local s = clamp(D.zoomS * G.W / 470, D.zoomS, 2.4)
+	s = max(1, min(s, G.W / max(1, hi - lo + 130)))
+	-- Vertical framing. The engine zooms about the ground line, not the screen centre (calibrated 2026-12-19
+	-- from logged numbers against frames): a fighter's feet at screen y `my` land at (my - gy * s) of the
+	-- unzoomed screen height. Feet go at FEET of the height, and gy never moves the view below the unzoomed
+	-- screen's bottom edge, which the stage bounds at its floor; past it the dark area under the stage
+	-- showed as a band along the bottom of the screen.
+	local ground = my
+	for _, pn in ipairs(D.order) do
+		local e = D.E[pn]
+		if e and not e.u.dead and player(pn) then ground = max(ground, screenPosY()) end
+	end
+	local gy = clamp((ground - D.FEET * G.H) / s, -90, max(0, (G.H - ground) * (1 - 1 / s)))
+	if WOO_CLASH_ZOOMLOG and D.t % 60 == 0 then
+		log(string.format('zoomlog t %d my %.1f ground %.1f GH %.1f cz %.3f s %.3f gy %.1f', D.t, my, ground, G.H, cz, s, gy))
+	end
 	D.zoomT = {s = s, x = gx * cz, y = gy * cz}
-	V.zoom.tz, V.zoom.tpx, V.zoom.tpy = s, gx, gy
+	V.zoom.tz, V.zoom.tpx, V.zoom.tpy, V.zoom.ay = s, gx, gy, ground
 end
+
+D.FEET = 0.78 -- where the fighters' feet sit in a zoomed shot, as a share of the screen height
 
 -- the neutral shot: the whole formation framed about as wide as a 1v1 camera (470 stage units), so 12
 -- fighters stay readable instead of shrinking into a stage-wide view
@@ -484,23 +573,20 @@ end
 local function undim() for _, e in pairs(D.E) do e.dim, e.tint = false, nil end end
 
 -- ------------------------------------------------------------------ formation
--- Each side stands in two ranks facing the other: front rank on odd places, back rank (drawn behind,
--- through map _wc_back) between them. Places are in 320-wide stage units from the stage centre; spacing
--- shrinks with the side's living count so 6 a side still fits a 16:9 screen. Recomputed when someone falls.
+-- Each side stands in a line facing the other, the first half (rounded up) in the front rank and the rest in
+-- the back rank (drawn behind, through map _wc_back). Places are distances from the stage centre in stage
+-- units; the centre stays open for the exchanges. Recomputed every turn and when someone falls.
+-- Places come from the rules' tactical formation (R.formation): close-range fighters in front, ranged and
+-- support fighters, the hurt and the shaken behind, the side with the momentum pressing toward the centre.
 local function computeHomes()
 	for side = 1, 2 do
-		local list = {}
-		for _, pn in ipairs(D.order) do
+		for pn, p in pairs(R.formation(D.S, side)) do
 			local e = D.E[pn]
-			if e.side == side and not e.u.dead then list[#list + 1] = e end
-		end
-		local n = #list
-		local spacing = n > 1 and min(56, 150 / (n - 1)) or 0
-		local first = n == 1 and 70 or 48
-		for k, e in ipairs(list) do
-			local d = first + spacing * (k - 1)
-			e.home = side == 1 and -d or d
-			e.back = n >= 4 and k % 2 == 0
+			if e then
+				e.home = side == 1 and -p.d or p.d
+				e.anchor = e.home
+				e.back = p.rank == 2
+			end
 		end
 	end
 end
@@ -513,16 +599,169 @@ local function faceFoe(pn)
 	if e then faceDir(pn, e.side == 1 and 1 or -1) end
 end
 
--- glide back to the formation place (the bridge moves the fighter; a long way leaves an afterimage)
+-- ------------------------------------------------------------------ walking (tactical movement)
+-- Fighters cross the stage on their own legs: the director holds forward or back (facing-relative, so a
+-- fighter backs off still facing the enemy) through the brain's input bridge until the bridge's world x
+-- (map _wc_wx) is within a step of the place, then the bridge glides the last units. A long way, or a
+-- fighter whose walk does not answer held input, glides instead and leaves an afterimage. A fighter that is
+-- down or busy keeps its target and walks once it is back on its feet. Runs on the main thread (sync).
+local RUN_FROM, WALK_MAX = 64, 160
+local function worldX(pn, e)
+	if not player(pn) then return 0 end
+	return (tonumber(mapGet('_wc_wx')) or 0) / e.scale
+end
+local function glide(pn, e, x, v, trail)
+	if not player(pn) then return end
+	mapSet('_wc_hx', x * e.scale)
+	mapSet('_wc_hv', v * e.scale)
+	mapSet('_wc_home', 1)
+	mapSet('_wc_vx', 0)
+	if trail then mapSet('_wc_ai', trail) end
+end
+local function stopWalk(pn, e)
+	e = e or D.E[pn]
+	if not e then return end
+	if e.walkX and player(pn) then
+		mapSet('_wc_vx', 0)
+		if e.walkRun then mapSet('_wc_stop', 1) end
+	end
+	e.walkX, e.walkRun, e.walkScene, e.ran = nil, nil, nil, nil
+	if e.walkKeys then keys(pn, 0) e.walkKeys = false end
+	setMap(pn, '_wc_home', 0)
+end
+local function walkTo(pn, x, inScene)
+	local e = D.E[pn]
+	if not e or e.u.dead then return end
+	if e.walkX then stopWalk(pn, e) end
+	setMap(pn, '_wc_home', 0)
+	e.walkX, e.walkT, e.walkFrom, e.walkRun, e.walkScene = x, 0, nil, nil, inScene or nil
+end
+local function arrive(pn, e, x, f)
+	if e.walkKeys then keys(pn, 0) e.walkKeys = false end
+	mapSet('_wc_vx', 0)
+	if e.walkRun then
+		mapSet('_wc_stop', 1)
+		stand(pn)
+	end
+	e.walkX, e.walkRun, e.walkScene, e.ran = nil, nil, nil, nil
+	glide(pn, e, x, 1.5)
+	player(pn)
+	if facing() ~= f then mapSet('_wc_turn', 1) end
+end
+local function wantFacing(e) return e.watch or (e.side == 1 and 1 or -1) end
+function walkTick(pn, e)
+	local x0 = e.walkX
+	if not x0 then return end
+	if (e.inScene and not e.walkScene) or e.dashing or e.u.dead or e.held or e.killing then stopWalk(pn, e) return end
+	if not player(pn) then return end
+	local x = worldX(pn, e)
+	local dx = x0 - x
+	if e.walkT == 0 then
+		-- a long way is a run, facing the way it goes; a short one a walk, facing the enemy (a step back stays
+		-- a step back)
+		e.walkRun = abs(dx) > RUN_FROM or nil
+		e.walkSign = dx > 0 and 1 or -1
+		e.walkFrom, e.walkSlide = x, nil
+	end
+	local fEnd = wantFacing(e)
+	if abs(dx) <= (e.walkRun and 10 or 5) or dx * e.walkSign < 0 then
+		arrive(pn, e, x0, fEnd)
+		return
+	end
+	if not ownState(pn) or moveType() == 'H' or (stateType() ~= 'S' and not e.ran) then
+		if e.walkKeys then keys(pn, 0) e.walkKeys = false end
+		return
+	end
+	e.walkT = e.walkT + 1
+	if e.walkT > WALK_MAX then
+		arrive(pn, e, x0, fEnd)
+		return
+	end
+	local st = stateNo()
+	-- a fighter put back to idle by the director has no control yet, and without it held input does nothing
+	if not e.walkRun and not ctrl() and (st == 0 or st == 20) then mapSet('_woo_ctrl', 1) end
+	local fc = facing()
+	if e.walkRun then
+		local run = validState(pn, e.u.kit.dash) and e.u.kit.dash or 100
+		-- turn and start the run in the same tick: an idle fighter would turn back to the enemy on its own
+		if fc ~= e.walkSign then mapSet('_wc_turn', 1) fc = e.walkSign end
+		if st ~= run then changeState(run) mapSet('_woo_ctrl', -1) end
+		e.ran = true
+		keys(pn, 8)
+	else
+		keys(pn, dx * fc > 0 and 8 or 4)
+	end
+	e.walkKeys = true
+	-- progress check: a run that hops in place or a walk the character does not answer slides the rest of the
+	-- way at its own pace (the keys stay held, so the walk or run animation keeps playing)
+	if e.walkT % 12 == 0 then
+		if (x - e.walkFrom) * e.walkSign < (e.walkRun and 24 or 6) then e.walkSlide = true end
+		e.walkFrom = x
+	end
+	if e.walkSlide then
+		local v = min(abs(dx), e.walkRun and 6 or 2.4)
+		mapSet('_wc_mv', e.walkSign * v * e.scale * fc)
+	end
+end
+
+-- back to the formation place, walking
 local function goHome(pns)
 	for _, pn in ipairs(pns) do
 		local e = D.E[pn]
-		if e and not e.u.dead and e.home and player(pn) then
-			mapSet('_wc_hx', e.home * e.scale)
-			mapSet('_wc_hv', 9 * e.scale)
-			mapSet('_wc_home', 1)
-			mapSet('_wc_vx', 0)
-			e.homing = true
+		if e and not e.u.dead and e.home then
+			e.anchor = e.home
+			setMap(pn, '_wc_vx', 0)
+			walkTo(pn, e.home)
+		end
+	end
+end
+
+-- Idle life between and around scenes: a fighter out of the exchange shifts its stance now and then (a step
+-- or two around its place), so a waiting team never stands like a row of statues.
+function ambient()
+	local rng = D.vrng
+	if not rng then return end
+	for _, pn in ipairs(D.order) do
+		local e = D.E[pn]
+		if not e.u.dead and not e.inScene and not e.dashing and not e.walkX and not e.held and e.anchor then
+			e.nextIdle = e.nextIdle or (D.t + rng:int(30, 150))
+			if D.t >= e.nextIdle then
+				e.nextIdle = D.t + rng:int(100, 230)
+				walkTo(pn, e.anchor + rng:int(-10, 10))
+			end
+		end
+	end
+end
+
+-- No two opposing fighters stand inside each other: an idle standing fighter that overlaps an enemy is eased
+-- toward its own side (fighters in the exchange are left to the scene; teammates may overlap in depth).
+local SEP = 24
+function separate()
+	local list = {}
+	for _, pn in ipairs(D.order) do
+		local e = D.E[pn]
+		if not e.u.dead and not e.held and player(pn) then
+			local standing = ownState(pn) and moveType() ~= 'H' and stateType() == 'S'
+			list[#list + 1] = {pn = pn, e = e, x = worldX(pn, e), can = standing and not e.inScene and not e.dashing}
+		end
+	end
+	for i = 1, #list do
+		for j = i + 1, #list do
+			local a, b = list[i], list[j]
+			if a.e.side ~= b.e.side and (a.can or b.can) then
+				local d = abs(b.x - a.x)
+				if d < SEP then
+					local n = (a.can and 1 or 0) + (b.can and 1 or 0)
+					local step = min(3, (SEP - d) / n)
+					for _, o in ipairs({a, b}) do
+						if o.can and player(o.pn) then
+							local dir = o.e.side == 1 and -1 or 1
+							mapSet('_wc_mv', dir * step * o.e.scale * facing())
+							o.x = o.x + dir * step
+						end
+					end
+				end
+			end
 		end
 	end
 end
@@ -556,8 +795,7 @@ end
 -- Dash fighter `pn` toward `target` until within `dist` stage units (afterimage, run held forward).
 local function dashTo(pns, target, dist, budget)
 	for _, pn in ipairs(pns) do
-		setMap(pn, '_wc_home', 0)
-		D.E[pn].homing = false
+		stopWalk(pn)
 		face(pn, target[pn] or target)
 	end
 	yield()
@@ -585,6 +823,7 @@ local function dashTo(pns, target, dist, budget)
 					e.dashing = false
 					keys(pn, 0)
 					setMap(pn, '_wc_vx', 0)
+					setMap(pn, '_wc_stop', 1) -- a run's momentum would carry it into the other fighter
 					stand(pn)
 				else
 					moving = true
@@ -602,19 +841,25 @@ local function dashTo(pns, target, dist, budget)
 	end
 	for _, pn in ipairs(pns) do
 		local e = D.E[pn]
-		if e.dashing then e.dashing = false keys(pn, 0) setMap(pn, '_wc_vx', 0) stand(pn) end
+		if e.dashing then e.dashing = false keys(pn, 0) setMap(pn, '_wc_vx', 0) setMap(pn, '_wc_stop', 1) stand(pn) end
 	end
 	yield()
 	for _, pn in ipairs(pns) do face(pn, target[pn] or target) end
 end
 
 -- Exact spacing: one step along the facing so the pair stands `dist` apart (small corrections only).
+-- A short correction slides over a few ticks (a jump of 20-40 units read as a teleport); scene coroutines only.
 local function space(pn, other, dist)
 	local g = gap(pn, other)
 	local e = D.E[pn]
 	if abs(g - dist) > 3 then
 		face(pn, other)
-		setMap(pn, '_wc_mv', (g - dist) * e.scale)
+		local d = g - dist
+		local steps = abs(d) <= 48 and clamp(math.ceil(abs(d) / 6), 1, 6) or 1
+		for i = 1, steps do
+			setMap(pn, '_wc_mv', d / steps * e.scale)
+			if i < steps then yield() end
+		end
 	end
 end
 
@@ -623,6 +868,12 @@ local function popAt(pn, text, col, size, dur, scale0, clear)
 	if not player(pn) then return end
 	V.pop({text = text, sx = screenPosX(), sy = screenPosY() - 95, col = col, size = size or 34, dur = dur or 40, scale0 = scale0,
 		clear = clear})
+end
+-- a call-out anchored to a fighter that may be walking (drawn on the main thread, so direct engine calls)
+local function tracker(pn, lift)
+	return function()
+		if player(pn) then return screenPosX(), screenPosY() - lift end
+	end
 end
 
 -- Knock-outs with attached fighters. The engine ends the round when every fighter of a side in players
@@ -770,7 +1021,7 @@ local function strikeWith(a, b, sk, hits, opts)
 	end
 	keys(b, 0)
 	eb.vuln = false
-	wait(10)
+	wait(6)
 end
 
 -- ------------------------------------------------------------------ scenes
@@ -854,29 +1105,35 @@ local function turnScene(order, notes)
 		if u.target then pairsTxt[#pairsTxt + 1] = string.format('P%d>P%d', u.pn, u.target) end
 	end
 	log(string.format('turn %d order %s targets %s', D.S.turn, table.concat(strip, ' > '), table.concat(pairsTxt, ' ')))
-	-- the wide shot: everyone back in formation, each fighter's speed die and target over its head
+	-- the wide shot: everyone back in formation, each fighter's speed die (and with up to three a side its
+	-- target) over its head
 	computeHomes()
 	frameAll()
 	local living = {}
 	for _, pn in ipairs(D.order) do if not D.E[pn].u.dead then living[#living + 1] = pn end end
 	goHome(living)
-	for _, pn in ipairs(living) do faceFoe(pn) end
 	yield()
 	for i, u in ipairs(order) do
 		local e = D.E[u.pn]
 		if e and player(u.pn) then
 			local x, y = screenPosX(), screenPosY()
 			local lift = e.back and 26 or 0
-			V.pop({text = tostring(u.speed), sx = x, sy = y - 118 - lift, col = V.COL.gold, size = 30, dur = 58, rise = 6, scale0 = 1.6})
+			V.pop({text = tostring(u.speed), sx = x, sy = y - 118 - lift, track = tracker(u.pn, 118 + lift), col = V.COL.gold, size = 30,
+				dur = 58, rise = 6, scale0 = 1.6})
 			local tg = u.target and D.E[u.target]
-			if tg then
-				V.pop({text = '> ' .. tg.name:upper():sub(1, 9), sx = x, sy = y - 96 - lift, col = V.COL[e.side], size = 14, dur = 58, rise = 4, scale0 = 1})
+			if tg and #order <= 6 then
+				V.pop({text = '> ' .. tg.name:upper():sub(1, 9), sx = x, sy = y - 96 - lift, track = tracker(u.pn, 96 + lift),
+					col = V.COL[e.side], size = 14, dur = 58, rise = 4, scale0 = 1})
 			end
 		end
 	end
 	shot('turn')
-	settle(living, 30)
-	wait(note and 50 or 40)
+	-- the new formation forms while the card is up; the first action goes once the lines are (nearly) set
+	wait(note and 40 or 30)
+	waitUntil(function()
+		for _, pn in ipairs(living) do if D.E[pn].walkX then return false end end
+		return true
+	end, 24)
 end
 
 local function skipScene(sc)
@@ -884,29 +1141,51 @@ local function skipScene(sc)
 	if not e then return end
 	popAt(sc.a, sc.why == 'panic' and 'PANIC - frozen' or 'STAGGERED - no action', sc.why == 'panic' and V.COL.red or V.COL.violet, 32, 50)
 	e.dim = true
-	wait(40)
+	wait(30)
 	e.dim = false
 end
 
+-- The exchange is played in the open centre between the two lines (the formation keeps it clear): the
+-- fighters in it run to marks either side of the centre, everyone else holds the line and turns to watch.
+local MARK = 50 -- stage units from the centre where a fighter waits before the dash-in
+local function runToMarks(marks, budget)
+	for pn, x in pairs(marks) do walkTo(pn, x, true) end
+	waitUntil(function()
+		for pn in pairs(marks) do if D.E[pn] and D.E[pn].walkX then return false end end
+		return true
+	end, budget or 70)
+	-- a fighter that arrived keeps its last short glide onto the mark; one still on its way stops here
+	for pn in pairs(marks) do if D.E[pn] and D.E[pn].walkX then stopWalk(pn) end end
+end
+local function markFor(pn, dist)
+	local e = D.E[pn]
+	return (e.side == 1 and -1 or 1) * (dist or MARK)
+end
 local function sceneOpen(pns, scale)
 	V.lb.want = 1
 	D.bg = 150
 	dimOthers(pns)
 	zoomOn(pns, scale)
-	local mid, n = 0, 0
 	for _, pn in ipairs(pns) do
-		if D.E[pn] then D.E[pn].inScene = true end
-		mid, n = mid + sx(pn), n + 1
+		local e = D.E[pn]
+		if e then
+			e.inScene = true
+			stopWalk(pn)
+			-- who is in the exchange: the name rides over each fighter while the scene opens
+			V.pop({text = e.name:upper():sub(1, 16), sx = sx(pn), sy = sy(pn) - 104, track = tracker(pn, 104),
+				col = V.COL[e.side], size = 18, dur = 70, rise = 4, scale0 = 1.2})
+		end
 	end
-	mid = mid / max(1, n)
-	-- the others turn to watch the exchange
 	for _, pn in ipairs(D.order) do
 		local e = D.E[pn]
-		if not e.inScene and not e.u.dead and player(pn) then faceDir(pn, mid > screenPosX() and 1 or -1) end
+		if not e.inScene and not e.u.dead and player(pn) then
+			e.watch = e.side == 1 and 1 or -1
+			faceDir(pn, e.watch)
+		end
 	end
 end
 local function sceneClose(pns)
-	for _, e in pairs(D.E) do e.inScene = false end
+	for _, e in pairs(D.E) do e.inScene, e.watch = false, nil end
 	V.lb.want = 0
 	D.bg = 0
 	frameAll()
@@ -916,24 +1195,21 @@ local function sceneClose(pns)
 end
 
 -- The scene fighters slide back to their places (afterimage) while the next scene opens.
+-- Nobody waits for them: the next scene opens at once, and a fighter still down walks back once it is up.
 local function disengage(pns)
-	settle(pns, 50)
-	for _, pn in ipairs(pns) do
-		player(pn)
-		if ownState(pn) and free(pn) then mapSet('_wc_ai', 14) end
-	end
 	computeHomes()
-	goHome(pns)
-	for _, pn in ipairs(D.order) do if not D.E[pn].u.dead then faceFoe(pn) end end
-	wait(10)
+	local living = {}
+	for _, pn in ipairs(D.order) do if not D.E[pn].u.dead then living[#living + 1] = pn end end
+	goHome(living)
+	wait(4)
 end
 
 local function clashScene(sc)
 	local a, b = sc.a, sc.b
 	local ea, eb = D.E[a], D.E[b]
 	local pns = {a, b}
-	settle(pns, 45)
 	sceneOpen(pns, sc.fated and 1.45 or 1.3)
+	settle(pns, 45)
 	local sideA, sideB = ea.side, eb.side
 	local title = sc.fated and 'FATED CLASH' or 'CLASH'
 	V.showBanner(sc.fated and 'RIVALS MEET' or nil, title, sc.fated and V.COL.crimson or V.COL.gold, sc.fated and 46 or 30,
@@ -957,8 +1233,9 @@ local function clashScene(sc)
 		wait(20)
 		D.bg = 150
 	end
-	-- dash in: both run at each other and meet in the middle
-	dashTo(pns, {[a] = b, [b] = a}, 52, 70)
+	-- into the arena: both run to their marks, then dash in and meet in the centre
+	runToMarks({[a] = markFor(a), [b] = markFor(b)}, 80)
+	dashTo(pns, {[a] = b, [b] = a}, 52, 50)
 	space(a, b, 46)
 	-- beats
 	local poseA, poseB = {}, {}
@@ -998,6 +1275,11 @@ local function clashScene(sc)
 		local Ca, Cb = V.coins[sideA], V.coins[sideB]
 		if Ca then for c = 1, min(bt.ha, Ca.left) do Ca.flash[c] = V.now end end
 		if Cb then for c = 1, min(bt.hb, Cb.left) do Cb.flash[c] = V.now end end
+		if not last then
+			local kb = bt.w == 0 and {3, 3} or (bt.w == 1 and {2, 4.5} or {4.5, 2})
+			setMap(a, '_wc_kb', kb[1] * ea.scale)
+			setMap(b, '_wc_kb', kb[2] * eb.scale)
+		end
 		yield()
 		yield()
 		if i == 1 or last then shot(last and 'impact-final' or 'impact') end
@@ -1027,8 +1309,8 @@ local function oneSidedScene(sc)
 	local a, b = sc.a, sc.b
 	local ea, eb = D.E[a], D.E[b]
 	local pns = {a, b}
-	settle(pns, 45)
 	sceneOpen(pns, 1.22)
+	settle(pns, 45)
 	caption(ea.side, sc.skA.name, ea.name .. '  -  ONE-SIDED ATTACK', V.COL[ea.side], 600)
 	coinsShow(ea.side, sc.skA.coins, sc.skA.coins)
 	if sc.defense ~= 'none' then
@@ -1036,7 +1318,8 @@ local function oneSidedScene(sc)
 	end
 	if sc.skA.class == 'super' then spark(a, 100, 0, -50, 1) popAt(a, 'SUPER', V.COL.gold, 40, 40) D.bg = 90 wait(20) D.bg = 150 end
 	local reach = clamp(sc.skA.reach or 40, 26, sc.skA.proj and 140 or 70)
-	dashTo({a}, {[a] = b}, reach + 6, 70)
+	runToMarks({[a] = markFor(a, max(MARK, reach / 2 + 14)), [b] = markFor(b, 30)}, 80)
+	dashTo({a}, {[a] = b}, reach + 6, 60)
 	strikeWith(a, b, sc.skA, sc.hits, {guard = sc.defense == 'guard', evade = sc.defense == 'evade'})
 	return pns
 end
@@ -1049,7 +1332,8 @@ local function followScene(sc, pns)
 	local isF = f.kind == 'followup'
 	V.showBanner(isF and 'CANON PARTNERS' or 'TEAM ASSIST', isF and 'FOLLOW-UP' or 'ASSIST', isF and V.COL.gold or V.COL.cyan, isF and 40 or 30,
 		ep.name:upper() .. '  -  ' .. f.sk.name)
-	ep.tint, ep.dim = 1, false
+	ep.tint, ep.dim, ep.inScene, ep.watch = 1, false, true, nil
+	stopWalk(f.by)
 	table.insert(pns, f.by)
 	zoomOn({f.by, f.to}, 1.25)
 	local line = R.line(D.S, ep.u, 'followup', D.E[sc.win] and D.E[sc.win].u)
@@ -1215,6 +1499,12 @@ local function tick()
 	t0 = phase('sync', t0)
 	processKills()
 	if D.koShot and D.t >= D.koShot.at then shot(D.koShot.kind) D.koShot = nil end
+	-- Test aid: WOO_CLASH_FILM = {from = tick, to = tick, every = n} saves a frame every n ticks (motion review)
+	local FILM = WOO_CLASH_FILM
+	if type(FILM) == 'table' and D.t >= (FILM.from or 0) and D.t <= (FILM.to or 600) and (D.t - (FILM.from or 0)) % (FILM.every or 4) == 0 then
+		screenshot()
+		log(string.format('film tick %d scene %d', D.t, D.scenes or 0))
+	end
 	t0 = phase('kills', t0)
 	if D.slowUntil and D.t >= D.slowUntil then setGameSpeed(D.speed0 or 0) D.slowUntil = nil end
 	if #D.killQ == 0 then
@@ -1314,9 +1604,12 @@ hook.add('loop', 'woo_clash', function()
 			for pn, e in pairs(D.E) do
 				if player(pn) and getRemapInput(pn) == DEAD_INPUT_SLOT then remapInput(pn, e.remap0 or pn) end
 			end
+			-- an options save from the pause menu must store the player's own frame rate
+			pinFramerate(false)
 		end
 		return
 	end
+	if D.owned and not D.fpsPinned then pinFramerate(true) end
 	if not D.owned then
 		local ok, e = pcall(idleCheck)
 		if not ok then failOpen(e) end

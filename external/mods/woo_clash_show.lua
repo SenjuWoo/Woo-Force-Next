@@ -53,6 +53,7 @@ end
 local G = {k = 2, offX = 160, areaW = 960, W = 461, H = 346}
 V.G = G
 V.zoom = {z = 1, px = 0, py = 0, tz = 1, tpx = 0, tpy = 0}
+V.ZOOM_EASE = 0.12 -- keep in step with lag/endlag 0.88 of the zoom in data/woo_brain.zss
 function V.geom()
 	local sw, sh, cz = screenWidth(), screenHeight(), cameraZoom()
 	if not sw or sw <= 0 or not sh or sh <= 0 then return G end
@@ -61,19 +62,21 @@ function V.geom()
 	G.offX = (1280 - G.areaW) / 2
 	G.W, G.H = sw / cz, sh / cz
 	G.k = 720 / G.H
-	-- mirror of the Zoom controller's lag, so call-outs follow fighters while the shot is zoomed
+	-- mirror of the Zoom controller's lag and endlag (0.88: 12% of the way each tick), so call-outs stay on the
+	-- fighters while the camera eases in, out and along
 	local Z = V.zoom
-	Z.z = Z.z + (Z.tz - Z.z) * 0.18
-	Z.px = Z.px + (Z.tpx - Z.px) * 0.18
-	Z.py = Z.py + (Z.tpy - Z.py) * 0.18
+	Z.z = Z.z + (Z.tz - Z.z) * V.ZOOM_EASE
+	Z.px = Z.px + (Z.tpx - Z.px) * V.ZOOM_EASE
+	Z.py = Z.py + (Z.tpy - Z.py) * V.ZOOM_EASE
 	return G
 end
--- stage screen position (screenPosX/Y units) -> overlay position
+-- stage screen position (screenPosX/Y units) -> overlay position. x zooms about the screen centre, y about
+-- the ground line (Z.ay, the fighters' feet), as the engine's Zoom controller does.
 function V.at(sx, sy)
 	local Z = V.zoom
-	local cx, cy = G.W / 2, G.H / 2
+	local cx, ay = G.W / 2, Z.ay or G.H / 2
 	local x = cx + (sx - cx - Z.px) * Z.z
-	local y = cy + (sy - cy - Z.py) * Z.z
+	local y = ay + (sy - ay - Z.py) * Z.z
 	return G.offX + x * G.k, y * G.k
 end
 -- horizontal position inside the fight area, 0 = left edge .. 1 = right edge
@@ -118,6 +121,7 @@ end
 
 -- ------------------------------------------------------------------ animated call-outs
 -- V.pop{text, x, y, col, size, dur, rise, scale0, align, sx, sy}: sx/sy anchor the call-out to a stage point
+-- (track: optional function returning a fresh sx, sy every frame)
 local pops = {}
 V.pops = pops
 function V.pop(p)
@@ -137,22 +141,57 @@ function V.pop(p)
 	table.insert(pops, p)
 	if #pops > 24 then table.remove(pops, 1) end
 end
+-- Call-outs that land on the same spot (a STAGGER over a "STAGGERED - no action" caption, two numbers on
+-- one fighter) stack instead of printing over each other: a newer pop whose box meets an older one's is
+-- lifted above it, easing there so it never jumps.
+local function popBox(p, x, y, sc)
+	local w = #p.text * p.size * 0.52 * sc
+	local h = p.size * 0.95 * sc
+	local al = p.align or 0
+	local x1 = al == 0 and x - w / 2 or (al > 0 and x or x - w)
+	return x1, y - h, x1 + w, y
+end
+local placed = {}
 local function drawPops()
-	local i = 1
+	local i, n = 1, 0
 	while i <= #pops do
 		local p = pops[i]
 		local age = V.now - p.t0
-		if age > p.dur then
+		if age > p.dur or age < 0 then
 			table.remove(pops, i)
 		else
 			local x, y = p.x, p.y
+			if p.track then
+				-- anchored to a fighter that may be walking: follow it, keep the last place if it is gone
+				local ok, tx, ty = pcall(p.track)
+				if ok and tx then p.sx, p.sy = tx, ty end
+			end
 			if p.sx then x, y = V.at(p.sx, p.sy) end
 			local sc = 1 + (p.scale0 - 1) * max(0, 1 - age / 6)
+			y = y - p.rise * age / p.dur
+			local x1, y1, x2, y2 = popBox(p, x, y, 1)
+			local want = 0
+			for pass = 1, 3 do
+				local moved = false
+				for j = 1, n do
+					local b = placed[j]
+					if x1 < b[3] and x2 > b[1] and y1 - want < b[4] and y2 - want > b[2] then
+						want = want + (y2 - want - b[2]) + 2
+						moved = true
+					end
+				end
+				if not moved then break end
+			end
+			p.lift = (p.lift or want) + (want - (p.lift or want)) * 0.35
+			y = y - p.lift
+			n = n + 1
+			placed[n] = {x1, y1 - p.lift, x2, y2 - p.lift}
 			local a = 255 * min(1, age / 3) * min(1, (p.dur - age) / 10)
-			V.shadow('pop' .. i, p.size, p.text, x, y - p.rise * age / p.dur, p.col, a, sc, p.align or 0)
+			V.shadow('pop' .. i, p.size, p.text, x, y, p.col, a, sc, p.align or 0)
 			i = i + 1
 		end
 	end
+	for j = n + 1, #placed do placed[j] = nil end
 end
 
 -- ------------------------------------------------------------------ scene furniture
@@ -330,7 +369,9 @@ end
 
 local function drawFlash()
 	local age = V.now - V.flashT
-	if age < 7 then V.rect('flash', 0, 0, 1280, 720, V.flashCol, 110 * (1 - age / 7)) end
+	-- age < 0 is a flash stamped on an earlier round's clock (V.now restarts each round): never draw it,
+	-- its alpha would be far past 255 and cover the screen
+	if age >= 0 and age < 7 then V.rect('flash', 0, 0, 1280, 720, V.flashCol, 110 * (1 - age / 7)) end
 end
 
 -- The menu card for the CLASH WATCH entry when the motif's menu items are pictures (glyph fonts): the entry
@@ -377,6 +418,7 @@ function V.reset()
 	for k in pairs(V.plates) do V.plates[k] = nil end
 	for i = #pops, 1, -1 do pops[i] = nil end
 	V.banner, V.turn, V.lb.want, V.lb.cur = nil, nil, 0, 0
+	V.flashT = -99
 	V.zoom.z, V.zoom.tz, V.zoom.px, V.zoom.py, V.zoom.tpx, V.zoom.tpy = 1, 1, 0, 0, 0, 0
 end
 

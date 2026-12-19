@@ -26,8 +26,10 @@ ignoreHitPause if !isHelper && map(_woo_on) {
 }
 
 # Finisher veto: the brain cancelled a super into idle (map(_woo_ctrl) = 1); give control back as a move's end would.
+# The clash director also uses it: 1 after it puts a fighter back to idle, -1 when it starts a run (a state set
+# from Lua keeps the old control, and a run with control turns back into a walk).
 ignoreHitPause if !isHelper && map(_woo_ctrl) {
-	ctrlSet{value: 1}
+	ctrlSet{value: ifElse(map(_woo_ctrl) > 0, 1, 0)}
 	map(_woo_ctrl) := 0;
 }
 
@@ -83,6 +85,9 @@ ignoreHitPause if !isHelper && roundState = 2 && !map(_wc_on) {
 #   map(_wc_spk)  one-shot: fightfx anim + 1 at (_wc_spx, _wc_spy) from this fighter, scale _wc_sps
 #   map(_wc_team) 1/2 = put this fighter on that side (players 9-12 load neutral and on standby)
 #   map(_wc_home) 1 = glide to x = map(_wc_hx) (own units, stage centre 0) at map(_wc_hv) per tick, then stop
+#   map(_wc_wx)   written here every tick: world x in own units (stage centre 0), for the director's walking
+#   map(_wc_np)   1 = walking or running to a place: no player push, drawn behind the others
+#   map(_wc_stop) one-shot: stop horizontal motion (end of a dash)   map(_wc_kb) one-shot: recoil, backward speed
 #   map(_wc_back) 1 = back rank of the formation: drawn behind the front rank
 # The conductor (map(_wc_cond), one fighter) owns the screen-wide effects:
 #   map(_wc_tf)   1 = round timer frozen     map(_wc_zs) zoom scale (0 = off) at (_wc_zx, _wc_zy)
@@ -90,6 +95,8 @@ ignoreHitPause if !isHelper && roundState = 2 && !map(_wc_on) {
 #   map(_wc_shk)  one-shot: screen shake for N ticks, amplitude _wc_sha
 #   map(_wc_hs)   one-shot: impact freeze (hit-stop) for N ticks
 ignoreHitPause if !isHelper && map(_wc_on) {
+	# pos x is camera-relative and posSet is not: compare and report in world units
+	map(_wc_wx) := pos x + cameraPos x;
 	if map(_wc_mv) != 0 {
 		posAdd{x: map(_wc_mv)}
 		map(_wc_mv) := 0;
@@ -101,20 +108,34 @@ ignoreHitPause if !isHelper && map(_wc_on) {
 		if standby { tagIn{} }
 	}
 	if map(_wc_home) {
-		if abs(pos x - map(_wc_hx)) <= map(_wc_hv) {
-			posSet{x: map(_wc_hx)}
+		let wx = pos x + cameraPos x;
+		if abs($wx - map(_wc_hx)) <= map(_wc_hv) {
+			posAdd{x: (map(_wc_hx) - $wx) * facing}
 			velSet{x: 0}
 			map(_wc_home) := 0;
 		} else {
-			if pos x < map(_wc_hx) { posAdd{x: map(_wc_hv) * facing} } else { posAdd{x: 0 - map(_wc_hv) * facing} }
+			if $wx < map(_wc_hx) { posAdd{x: map(_wc_hv) * facing} } else { posAdd{x: 0 - map(_wc_hv) * facing} }
 		}
 	}
 	if map(_wc_back) { sprPriority{value: -2} }
+	# on its way to a place: passes through the other fighters instead of shoving them (drawn behind them)
+	if map(_wc_np) {
+		playerPush{value: 0}
+		sprPriority{value: -3}
+	}
 	if map(_wc_turn) {
 		turn{}
 		map(_wc_turn) := 0;
 	}
 	if map(_wc_vx) != 0 { velSet{x: map(_wc_vx)} }
+	if map(_wc_stop) {
+		velSet{x: 0}
+		map(_wc_stop) := 0;
+	}
+	if map(_wc_kb) != 0 {
+		velSet{x: 0 - map(_wc_kb)}
+		map(_wc_kb) := 0;
+	}
 	if map(_wc_inv) { notHitBy{value: SCA; time: 1} }
 	if map(_wc_noko) { assertSpecial{flag: noKO} }
 	# The director's ledger says this fighter is beaten: a real KO (Lua's setLife(0) leaves it standing).
@@ -151,7 +172,7 @@ ignoreHitPause if !isHelper && map(_wc_on) {
 	}
 	if map(_wc_cond) {
 		if map(_wc_tf) { assertSpecial{flag: timerFreeze} }
-		if map(_wc_zs) > 0 { zoom{pos: map(_wc_zx), map(_wc_zy); scale: map(_wc_zs); lag: 0.18; time: 2} }
+		if map(_wc_zs) > 0 { zoom{pos: map(_wc_zx), map(_wc_zy); scale: map(_wc_zs); lag: 0.88; endlag: 0.88; time: 2} }
 		if map(_wc_bg) > 0 { bgPalFx{time: 2; mul: map(_wc_bg), map(_wc_bg), map(_wc_bg) + 24} }
 		if map(_wc_shk) > 0 {
 			envShake{time: map(_wc_shk); ampl: map(_wc_sha); freq: 55}

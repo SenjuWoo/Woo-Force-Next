@@ -11,7 +11,7 @@ Rules are labelled in docs/CLASH.md as "extracted" (read from the reference game
 artifacts/limbus-study/FINDINGS.md) or "designed" (ours).
 ]]
 
-local R = {VERSION = '0.2.0'}
+local R = {VERSION = '0.3.0'}
 
 local floor, min, max, abs = math.floor, math.min, math.max, math.abs
 local function clamp(v, a, b) return v < a and a or (v > b and b or v) end
@@ -828,6 +828,57 @@ function R.step(S)
 	local a, b = S.byPn[act.a], S.byPn[act.b]
 	if act.kind == 'clash' then return R.resolveClash(S, a, b) end
 	return R.resolveOneSided(S, a, b)
+end
+
+-- ------------------------------------------------------------------ tactical formation (designed staging)
+-- Where each living fighter of a side stands between scenes: a distance from the stage centre in 320-wide
+-- stage units, on its own side. Close-range fighters hold the front, ranged and support fighters hang back,
+-- and the hurt, the staggered and the panicking fall back behind their team. The side with the momentum
+-- (higher average morale) presses its line toward the centre and the other gives ground. The front never comes
+-- closer than frontMin: the centre stays an open arena where the exchanges are played. Pure: the director walks
+-- the fighters there.
+R.ROLE = {rushdown = 1.0, berserker = 1.0, brawler = 0.8, warrior = 0.8, effortless = 0.6, trickster = 0.45,
+	tactician = 0.25, zoner = 0.0}
+R.FORM = {front = 86, solo = 74, span = 210, gapMax = 42, push = 16, frontMin = 66, reach = 290}
+
+function R.frontness(S, u)
+	local ranged, n = 0, 0
+	for _, sk in ipairs((u.kit and u.kit.skills) or {}) do
+		n = n + 1
+		if sk.proj or (sk.reach or 40) >= 80 then ranged = ranged + 1 end
+	end
+	local f = (R.ROLE[u.persona] or 0.5) - (n > 0 and 0.6 * ranged / n or 0) + 0.08 * ((u.tier or 3) - 3)
+	local hp = u.hpMax and u.hpMax > 0 and u.hp / u.hpMax or 1
+	if hp < 0.35 then f = f - 0.5 elseif hp < 0.6 then f = f - 0.2 end
+	if (u.stagger and u.stagger >= (S.turn or 0)) or u.panic then f = f - 0.8 end
+	return f
+end
+
+local function avgMorale(S, side)
+	local s, c = 0, 0
+	for _, u in ipairs(S.sides[side]) do if not u.dead then s, c = s + u.morale, c + 1 end end
+	return c > 0 and s / c or 0
+end
+
+-- Returns {[pn] = {d = distance from centre, rank = 1 front / 2 back, slot = k}} for the side's living fighters.
+function R.formation(S, side)
+	local list, out = {}, {}
+	for _, u in ipairs(S.sides[side]) do if not u.dead then list[#list + 1] = u end end
+	local n = #list
+	if n == 0 then return out end
+	local fr = {}
+	for _, u in ipairs(list) do fr[u] = R.frontness(S, u) end
+	table.sort(list, function(a, b) if fr[a] ~= fr[b] then return fr[a] > fr[b] end return a.pn < b.pn end)
+	local F = R.FORM
+	local lead = clamp((avgMorale(S, side) - avgMorale(S, 3 - side)) / 30, -1, 1)
+	local front = max(F.frontMin, (n == 1 and F.solo or F.front) - lead * F.push)
+	-- the last place stays on the stage: a side giving ground closes its gaps instead of backing off the edge
+	local gap = n > 1 and min(F.gapMax, F.span / (n - 1), (F.reach - front) / (n - 1)) or 0
+	local nFront = n >= 4 and math.ceil(n / 2) or n
+	for k, u in ipairs(list) do
+		out[u.pn] = {d = front + gap * (k - 1), rank = k <= nFront and 1 or 2, slot = k}
+	end
+	return out
 end
 
 -- Headless round: used by the tests and the balance check. Returns winner side, turns, scenes, beats.

@@ -445,7 +445,7 @@ def run_menu(timeout, full=False, flow=False):
     return r
 
 
-def show(size, seed):
+def show(size, seed, rounds=1, framerate=60):
     """One seeded lore-team fight to watch: normal window, sound on, normal speed."""
     name = "clash-show"
     case = {"name": "show", "auto": {"size": size, "seed": seed}}
@@ -453,8 +453,8 @@ def show(size, seed):
     log = f"woo/logs/{name}.log"
     (ROOT / log).unlink(missing_ok=True)
     args = [sys.executable, str(TOOLS / "run_match.py"), "--p1", "chars_fix/Naruto/Naruto.def", "--p2", "chars_fix/Itachi/Itachi.def",
-            "--rounds", "1", "--time", "99", "--timeout", "1500", "--box", name, "--log", log, "--module", module,
-            "--clash", "--seed", str(seed), "--visible"]
+            "--rounds", str(rounds), "--time", "99", "--timeout", "1500", "--box", name, "--log", log, "--module", module,
+            "--clash", "--seed", str(seed), "--visible", "--framerate", str(framerate)]
     print(f"launching a {size}v{size} lore-team Clash Watch (seed {seed}) in a normal window with sound ...")
     sys.stdout.flush()
     child = subprocess.run(args, capture_output=True, text=True, cwd=ROOT, encoding="utf-8", errors="replace", check=False)
@@ -478,6 +478,8 @@ def main():
     ap.add_argument("--shots", action="store_true", help="frames and a contact sheet per team/fault run")
     ap.add_argument("--show", action="store_true", help="watch one seeded lore-team fight (window and sound)")
     ap.add_argument("--size", type=int, default=6, help="--show team size (1-6)")
+    ap.add_argument("--rounds", type=int, default=1, help="--show rounds")
+    ap.add_argument("--framerate", type=int, default=60, help="--show render frame rate (the player config may use 144-280)")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--seed", type=int, default=3)
@@ -485,7 +487,7 @@ def main():
     a = ap.parse_args()
     BOX.mkdir(parents=True, exist_ok=True)
     if a.show:
-        sys.exit(show(max(1, min(6, a.size)), a.seed))
+        sys.exit(show(max(1, min(6, a.size)), a.seed, max(1, a.rounds), a.framerate))
     if not (a.quick or a.teams or a.fault or a.menu or a.menu_full or a.menu_flow):
         ap.error("pick --quick, --teams, --fault, --menu, --menu-flow, --menu-full or --show")
     cases = (QUICK if a.quick else []) + (TEAMS if a.teams else []) + ([FAULT] if a.fault else [])

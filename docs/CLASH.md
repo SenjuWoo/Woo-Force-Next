@@ -89,20 +89,22 @@ Labels as in the rules table below: the turn structure (speed order, clash or on
 stagger and panic skips) is **extracted**; the staging (camera, letterbox, banners, captions, effects) and
 the follow-up step are **designed**.
 
-1. **Opening** (designed). Both sides glide into formation: two ranks facing the other side, the front
-   rank on odd places, the back rank between them, drawn behind and kept out of focus. Resonance banners
+1. **Opening** (designed). Both sides walk into a tactical formation (below). Resonance banners
    (the strongest three per side, with a caption line from the character's sidecar), rival call-outs, or a
    plain CLASH WATCH card.
 2. **Turn** (extracted: speed rolled in a range each turn; designed: targets committed at the turn start).
-   The wide shot: everyone back in formation, each fighter's speed die and target name over its head, the
+   The wide shot: everyone walks to their formation place for this turn, each fighter's speed die and target
+   name riding over its head as it moves, the
    turn strip (up to 6 fighters) with the order. Panic and sudden death are announced here. A fighter whose
    target falls before it acts picks again.
 3. **Actions** (extracted: one-sided attack, panic and stagger skip a turn), fastest first. A fighter who is panicking or staggered skips. Otherwise it picks a target
    and a skill:
    - If the target has not acted this turn and can act, the two **clash**.
    - Otherwise it is a **one-sided attack**: the target guards, evades or simply takes it.
-4. **Clash** (extracted flow; staging designed). Letterbox in, background dims, the camera zooms onto the pair and follows them, the banner
-   reads CLASH (or FATED CLASH), captions show both skills with their coin pips, supers flash. Both dash in.
+4. **Clash** (extracted flow; staging designed). Letterbox in, background dims, the camera eases onto the pair and follows them,
+   each fighter's name rides over its head, the banner reads CLASH (or FATED CLASH), captions show both skills with their coin
+   pips, supers flash. Both fighters walk or run out of their lines to marks either side of the open centre, then dash in and
+   meet there; a one-sided attack brings the target a step out of its line and the attacker to its own mark first.
    Every beat both sides toss their remaining coins; the higher power wins the beat and the loser loses a
    coin (the beat plays both fighters' poses, an impact freeze, a spark at the contact point, shake, a
    clang, and the power numbers lock with the winner in gold). The beats get faster as the clash goes on.
@@ -110,9 +112,34 @@ the follow-up step are **designed**.
    and its remaining coins land, each with a damage call-out.
 5. **Follow-up or assist** after a won clash (designed, see below).
 6. (designed) A killing blow freezes the screen for 20 ticks under a white flash and a K.O. call-out; the engine KO follows. (Not engine slow motion: below 60 logic ticks a second the engine draws frames that run no Lua, so the overlay would flicker.)
-   After each scene the fighters slide back to their places (afterimage) while the next scene opens; the
-   fighters not in the scene stay in their stance animation and turn to watch the exchange.
+   After each scene the fighters go back to their places while the next scene opens (a long way back is a run,
+   facing the way they go); the fighters not in the scene hold their lines and turn to watch. Between scenes
+   idle fighters shift their footing around their place, and a fighter standing in an enemy's space eases back
+   to its own side, so bodies never stay stacked.
 7. (extracted) When every living fighter has acted, the next turn starts. The round ends when a side has no one left.
+
+### Formation (designed)
+
+Each turn a side recomputes its line from who its fighters are and how the fight is going:
+
+- **Role** sets how far forward a fighter stands: rushdown and berserker lead, brawler and warrior next,
+  effortless and trickster in the middle, tacticians and zoners at the back. A kit that is mostly ranged
+  pulls a fighter back, a higher tier pushes it forward.
+- **Condition**: below 60% life a fighter steps back a little, below 35% a lot; a staggered or panicking
+  fighter drops to the back.
+- **Momentum**: the side with the higher average morale presses its front forward (up to 16 units) and
+  the other gives ground, never closer than 66 units from the centre: the centre stays an open arena where
+  the exchanges are played.
+- With four or more a side, the first half (rounded up) is the front rank and the rest stand behind it,
+  drawn behind and out of focus. Neighbours stand up to 42 units apart, closer when a side giving ground would
+  otherwise reach past 290 units from the centre. A duel stands 74 units from the centre.
+
+Fighters move on their own legs. A short way is a walk facing the enemy (the director holds forward or back
+through the input bridge, and gives a fighter it put back to idle its control again so the walk answers); a
+long way is the character's run, facing the way it goes. A fighter on its way passes through the others
+(no player push, drawn behind them) instead of shoving into a crowd, arrives with a short glide, and slides the
+rest of the way at walking or running pace if its walk or run does not move it (the keys stay held, so the
+animation keeps playing).
 
 ## Rules and numbers
 
@@ -234,11 +261,28 @@ clash block applies them. Nothing in the block runs unless `map(_wc_on)` is set 
 | `_wc_team` | put the fighter on side 1 or 2 (attached fighters load neutral and on standby) |
 | `_wc_home`, `_wc_hx`, `_wc_hv` | glide to x = `_wc_hx` (own units, stage centre 0) at `_wc_hv` per tick, then stop |
 | `_wc_back` | back rank of the formation: drawn behind the front rank |
+| `_wc_wx` | written by the fighter every tick: its world x (`pos x + cameraPos x`, own units) |
+| `_wc_stop` | one-shot: stop horizontal motion (end of a dash, so momentum cannot carry into a foe) |
+| `_wc_kb` | one-shot recoil: velocity away from the facing direction (a lost or tied clash beat) |
+| `_wc_np` | on the way to a place: no player push, drawn behind the other fighters |
+| `_woo_ctrl` | one-shot control: 1 gives it back (a fighter the director put to idle), -1 takes it (a run) |
 
-The zoom position is in stage screen units times `cameraZoom()` and is re-aimed every tick at the fighters in
-the shot. The zoom scale grows with the camera width (team fights pull the camera wide), up to 2.4, so the pair
-in focus is about as big as in a 1v1. The view moves at most 24 units below the camera centre, because further
-down shows the area under the stage floor (the bottom letterbox covers that small margin).
+The engine's Lua `changeState` only enters states a character defines itself and does nothing for common
+states it inherits (run, hop back, idle, guard); the director enters those through `selfState` and sets the
+control the state's own entry would.
+
+The zoom position is in stage screen units times `cameraZoom()` and is re-aimed every tick at the middle of the
+fighters in the shot, easing 12% of the way each tick (the overlay's call-outs ease the same way). The zoom scale grows with the camera width (team fights pull the camera wide), up to 2.4, so the pair
+in focus is about as big as in a 1v1, and never so far that a fighter in the shot leaves it. The engine zooms about the ground line, so a fighter's feet at screen y
+`my` land at `my - y * scale`: the shot puts the feet at 78% of the screen height and never moves the view
+below the unzoomed screen's bottom edge, where the area under the stage floor starts (calibrated from logged
+zoom numbers against engine frames). Overlay call-outs map stage points the same way.
+
+**Render rate.** The engine runs Lua once per logic tick (60 a second) and clears the overlay's draw queue
+after every rendered frame, so at a higher render rate (`Framerate` 144-280 in `save/config.ini`) the overlay
+would show on one frame in two to five and flicker. While the director owns a fight it sets the render rate to
+the logic rate in memory (`modifyGameOption`, never saved) and restores the player's value when it lets go,
+on pause and at the round end (`CLASH render frame rate pinned to 60 (config 280)` in the log).
 
 ## Team HUD
 
@@ -293,7 +337,10 @@ director phase explains them; the cause is not identified. A fail-open error is 
   profile fragment (as in `tests/fixtures/clash_kit.lua`) into a fighter; `WOO_CLASH_FAULT = {stall = n,
   error = m, afterHold = true, focusEngine = side}` makes action scene n hang, scene m raise an error, or
   the first scene after a fighter is held down raise an error; `focusEngine` sends every foe at that side's
-  players 1-8 while any stands, so its attached fighters outlive them and the hold happens every run. This
+  players 1-8 while any stands, so its attached fighters outlive them and the hold happens every run;
+  `WOO_CLASH_POSLOG = n` logs every fighter's world x, state, facing, control and walk target every n ticks;
+  `WOO_CLASH_FILM = {from = t0, to = t1, every = n}` saves a frame every n ticks (motion review);
+  `WOO_CLASH_ZOOMLOG = true` logs the camera framing numbers. This
   proves the watchdog cut and the fail-open hand-back (the match
   then fails in `run_match.py` on the `CLASH ERROR` line, by design; `--fault` reads the engine's own result).
 
@@ -303,8 +350,11 @@ director phase explains them; the cause is not identified. A fail-open error is 
 - Kits are derived from move data; a character whose move list names are misleading can pick odd skills
   (e.g. a combo string as a finisher). An explicit sidecar kit fixes that character.
 - Damage kinds guessed from names are approximate.
-- 6 a side on a 4:3 fight screen is crowded: the formation spacing shrinks to about 30 stage units, so
-  neighbours overlap (the back rank is drawn behind and darkened to keep it readable).
+- 6 a side on a 4:3 fight screen is crowded: the lines reach the stage edges and wide sprites still overlap
+  their own teammates (the back rank is drawn behind and darkened to keep it readable).
+- A follow-up or assist plays where the clash knocked the loser, which can be inside its own line; the
+  fighters around it are darkened.
+- While Clash Watch runs, the game renders at 60 frames a second whatever `Framerate` says (see Render rate).
 - Scenes run one at a time (no simultaneous left/right exchanges).
 - The one-press 6v6 picks its second team close in tier to the first and never fields a fighter against
   its own lore group; a pool too small for that falls back to the series.
