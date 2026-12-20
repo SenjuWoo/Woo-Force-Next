@@ -5,6 +5,41 @@ with `-beta.N` pre-releases. While the project is BETA (0.x), any release may ch
 
 ## [Unreleased]
 
+## [0.11.0-beta.1] - 2026-12-19
+
+Upgrade release for the 0.9.0-beta.1 full game (install it over beta.1, beta.2 or any 0.10.0 beta). Clash Watch becomes a
+live battle: everyone fights at the same time, the camera follows the best fight.
+
+### Added
+- **BATTLE: LIVE (the new default).** Every fighter fights for real at the same time, piloted by the Woo brain (players 1-8)
+  or the engine AI (attached players 9-12); nobody stands waiting for a turn. The director pairs the fighters into duels by
+  the MATCHUPS setting (a lone fighter of the smaller side takes on two or three), spreads the duels across the stage and
+  lets each fighter be hit only by its current duel foes, so a battle reads as several fights instead of one pile.
+  MIX-UP swaps the partners of two calm duels every 10-16 s, ROTATE shifts every duel one place every 15 s, SET PAIRS
+  keeps your pairs, BY STYLE puts canon rivals together. When a fighter falls its foes join another duel.
+- **Dynamic camera.** Every duel builds heat from damage dealt, combos, supers, low life and canon rivals. The camera
+  zooms on the hottest duel, frames two when both are hot, holds each shot at least 2 s and pulls wide when the battle
+  goes quiet. The focused duel's fighters are marked on the team HUD.
+- **Live highlights.** K.O. (flash, freeze, shake, call-out), big hits (12% of life or more), supers (banner on the
+  focused duel, call-out elsewhere), trades (CLASH!, rare), the first exchange of canon rivals (FATED CLASH banner), partner
+  switches (VS tags), GUARD BREAK! (four blocked hits within 5 s leave the fighter unable to guard for 1.5 s) and the team
+  resonance and rivals banners at the start.
+- **Battle pace and sudden death.** Real engine damage, multiplied by a pace that grows with team size (x1.6 at 2 a side up
+  to x2.8 at 6, since a crowd lands fewer hits) and, from 60 s on, by 25% more every 20 s (SUDDEN DEATH). A measured 6v6
+  (Team 7 and friends against the Akatsuki) now ends in about 2 minutes 15 s with ten real K.O.s.
+- **Engage rush.** A fighter left standing idle far from its duel foe dashes in (afterimage, passing through the others).
+- **BATTLE row on the setup screen:** LIVE or TURNS (the staged turn-based clashes of earlier versions, unchanged).
+- `clash_check.py --live`: a 2v2 (two rounds), a 4v4 and a 6v6 played live: duels, partner switches, real knock-outs (an attached
+  fighter in the 6v6), a winner and the director's cost per tick. `--pick-flow` and `--menu-flow` run live;
+  `--quick`, `--teams` and `--fault` run TURNS.
+
+### Changed
+- The brain's own-AI fighters (OWN AI mode) and the engine's auto-turn go for the nearest enemy. In a live battle, while
+  another enemy stands nearer than the fighter's duel foe, the brain walks it past (no push while it passes) to its foe.
+- The brain's debug overlay stays off while a live battle runs, and its stall breaker (forced time over after two quiet
+  minutes) stands aside: the live director owns the end (round timer frozen for 4 minutes, sudden death).
+- The setup screen packs its rows tighter when six pairs are listed.
+
 ## [0.10.0-beta.3] - 2026-12-19
 
 Upgrade release for the 0.9.0-beta.1 full game (install it over beta.1, beta.2, 0.10.0-beta.1 or 0.10.0-beta.2). Clash Watch

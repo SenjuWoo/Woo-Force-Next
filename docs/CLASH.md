@@ -1,7 +1,8 @@
 # Clash Watch
 
-Clash Watch is a cinematic AI-versus-AI watch mode. Instead of letting two AIs trade hits, a director
-plays the fight as a chain of staged scenes, the way a Limbus Company fight plays out: both fighters dash in
+Clash Watch is a cinematic AI-versus-AI watch mode with two kinds of battle. **LIVE** (the default): every
+fighter fights for real at the same time, in duels spread across the stage, and a camera follows the best fight
+(see Live battlefield). **TURNS**: a director plays the fight as a chain of staged scenes, the way a Limbus Company fight plays out: both fighters dash in
 with afterimages, their skills meet in a multi-beat clash with impact freezes, sparks, screen shake and a
 clang on every beat, power numbers roll over their heads, the loser of each beat loses a coin, and the
 winner's real move lands on the loser. Canon partners jump in with follow-ups, rivals meet in fated clashes,
@@ -11,7 +12,7 @@ Teams go up to **6 a side**, as in Limbus Company; 6 vs 6 between two lore-match
 product, 1 vs 1 still works as a duel.
 
 The rules engine is `external/mods/woo_clash_rules.lua` (pure Lua, no engine calls). The director and the
-scenes are `external/mods/woo_clash.lua`; the overlay (letterbox, captions, coins, banners, numbers) is
+scenes are `external/mods/woo_clash.lua`; the live battlefield is `external/mods/woo_clash_live.lua`; the overlay (letterbox, captions, coins, banners, numbers) is
 `external/mods/woo_clash_show.lua`. The director drives the fighters through the clash block at the end of
 `data/woo_brain.zss` (bridge maps below).
 
@@ -30,9 +31,11 @@ scenes are `external/mods/woo_clash.lua`; the overlay (letterbox, captions, coin
   added to the loaded menu at start-up.
 - Setup screen (after PICK's select screen; the choice is kept for the session and CLASH WATCH 6V6 uses
   it too). Up/down chooses a row, left/right changes it, START or back starts the fight.
+  - **BATTLE**: LIVE (default, everyone fights at once) or TURNS (staged turn-based clashes).
   - **TEAMS**: AS PICKED (default), or FILL TO 6: a side with fewer than 6 gets the best lore matches
     (canon partners first, then lore group, then series).
-  - **MATCHUPS**: who each fighter goes for, decided at the start of every turn.
+  - **MATCHUPS**: who each fighter goes for: in TURNS decided at the start of every turn, in LIVE the duels
+    (see Live battlefield for how each mode switches partners).
     - MIX-UP (default): a fresh foe every turn: the one this fighter has faced least, never last turn's foe
       when another stands, and spread out so one fighter is not swarmed; a canon rival weighs a little more.
     - ROTATE: the lineups shift one place every turn (turn 1: slot 1 meets slot 1, turn 2: slot 1 meets
@@ -49,7 +52,7 @@ scenes are `external/mods/woo_clash.lua`; the overlay (letterbox, captions, coin
 - Lua: setting the global `WOO_CLASH_FORCE = true` from a module (or `WOO_CLASH_SEED = N`) does the same.
   With the director on, `WOO_CLASH_TEAMS = {{defs}, {defs}}` fields exact teams of up to 6 and
   `WOO_CLASH_AUTO = {size = n, seed = s}` fields lore teams (command-line launches).
-  `WOO_CLASH_SETUP = {match = 'mixup'|'rotate'|'pairs'|'style', lineup = 'role'|'order', fill = bool,
+  `WOO_CLASH_SETUP = {battle = 'live'|'turns', match = 'mixup'|'rotate'|'pairs'|'style', lineup = 'role'|'order', fill = bool,
   pairs = {[1] = 2, ...}}` sets the setup without the screen (pairs by pick slot: side 1 slot to side 2 slot).
 - Watching one: `python woo/tools/clash_check.py --show [--size 6] [--seed N]` runs one seeded lore-team
   fight in a normal window with sound at normal speed and prints the teams it launched.
@@ -83,7 +86,66 @@ fighter is held down.
 
 With none of these the three modules load and stay inert: no hook does anything and no map is written.
 
-## Authority and safety
+## Live battlefield (BATTLE: LIVE)
+
+Everyone fights at once, for real. The Woo brain keeps piloting players 1-8 and the engine AI players 9-12; the
+director (`woo_clash_live.lua`) does not move anyone or decide hits, it directs:
+
+- **Duels.** The standing fighters are paired by MATCHUPS: every fighter of the larger side takes exactly one foe
+  on the smaller side, and every fighter of the smaller side gets at least one, as evenly as it goes (a 6v4 is four
+  duels, two of them 2-on-1). A duel already under way is kept when the battlefield is paired again.
+  - MIX-UP: every 10-16 s the two longest-running calm duels (nobody in hitstun, both at least 6 s old) swap partners, the
+    pairing each fighter has faced least winning.
+  - ROTATE: every 15 s every duel shifts one place in the lineup.
+  - SET PAIRS: your pairs, all fight long; BY STYLE: canon rivals together first.
+  - A fall: the fallen fighter's foes are paired again at once.
+- **Who can hit whom.** Each fighter can be hit only by its current duel foes, their helpers and projectiles
+  included (bridge `_wc_hb1..3`, the engine's `hitBy` by player number); every other hit passes through. There are
+  three slots: a fighter with more foes (the last one standing) is open to the nearest three. The
+  brain sees only the duel foes as enemies (`woo_brain.duel`). A character's own AI and the engine's auto-turn
+  go for the nearest enemy, so while another enemy stands nearer than the duel foe the brain walks the fighter past
+  it to its foe, with no push and a slightly quicker stride while it passes.
+- **Engage rush.** A fighter standing idle more than 170 units from its nearest duel foe for 40 ticks dashes in:
+  a glide at 9 units a tick with an afterimage and no push, stopping 75 units in front of the foe and turning to
+  face it. It covers the attached fighters (engine AI) and characters whose own AI only looks at the nearest enemy.
+- **Lanes.** The duels are ordered by where they stand and drift (only while their fighters are idle) towards
+  lanes up to 170 units apart, so fights do not pile into one crowd.
+- **Camera.** Every duel has heat: damage dealt (by share of life), trades, attacks meeting hitstun, supers,
+  low life, canon rivals, 2-on-1. The camera frames the hottest duel (zoom 1-1.9 by how far apart its fighters
+  are), takes in a second one when it is at least 70% as hot, holds each shot at least 2 s, switches when another
+  duel is clearly hotter (1.25 x + 4), lingers 1.5 s after the action cools and pulls wide when the battle is calm.
+  A K.O. cuts to its duel at once.
+- **Highlights.** K.O. (white flash, hitstop, shake, K.O. call-out), big hits (12% of life or more: the share
+  pops over the fighter), supers (a SUPER MOVE banner on the focused duel, a SUPER call-out elsewhere; simul
+  teams share one power bar, so one call-out per side), trades (rare: both sides of a duel take a fresh hit within 20
+  ticks: CLASH!), guard breaks (four blocked hits within 5 s: the fighter cannot guard for 1.5 s, GUARD BREAK!),
+  the first exchange of canon rivals (FATED CLASH banner), VS tags on partner switches, and the
+  strongest resonance per side plus up to two rival pairs as opening banners. The team HUD shows real life and
+  marks the focused duel.
+- **Pace.** Damage is the engine's own, with the brain's tier scaling. The director multiplies every bit of life a
+  fighter loses (hits, helpers, projectiles, throws) by the battle pace, as extra life loss that never goes below 1
+  life (the next hit knocks out): x1 at 1 a side, 1.6 at 2, 1.8 at 3, 2.0 at 4, 2.4 at 5, 2.8 at 6, because a crowd
+  lands fewer hits. From 60 s on, every 20 s the multiplier grows 25% (SUDDEN DEATH banner on the first step). It is
+  done in Lua on purpose: `DefenceMulSet` means the opposite for MUGEN-format characters (Ikemen `mulType` 0 sets
+  1/value, and the `defenceMul` trigger reads 1 until the fighter is hit) and a root's `AttackMulSet` misses the
+  damage its helpers deal. Measured: a 6v6 Team 7 and friends against the Akatsuki ends in about 135 s with ten K.O.s,
+  the first at 39 s.
+- **Timer and the end.** The round timer is frozen for the first 4 minutes (every live fighter asserts the freeze),
+  then runs out the normal way. The brain's stall breaker (forced time over after two quiet minutes) stands aside
+  while a live battle runs. The
+  last of a side's players 1-8 is held down at 0 life (lying, untouchable, K.O. on the HUD) while an attached
+  teammate stands, and falls for real once the side's attached fighters are down, as in TURNS.
+- **Fail open.** Any Lua error in a tick is logged as `CLASH ERROR ... (live: duels lifted ...)`, the duel
+  limits and maps are cleared and the round goes on as a normal watch fight.
+
+Log lines: `live take ... pace`, `sudden death step n t N damage xM`, `live blocks n guard breaks n pace xP extra damage n`, `setup: battle live, matchups ..., lineup ...`, `duels start|switch|rotate|fall t N:
+P1 vs P4, P3+P5 vs P2, ...`, `moment ko|bighit|super|clash|fated P<n> t N`, `hold P<n>`, `live perf avg ... ms max ... ms
+slow n` (every 10 s) and `live release (why) after N ticks: switches, focus (camera cuts), holds, passes, rushes, sudden, moments`.
+Test aids: `WOO_CLASH_POSLOG = n` logs every standing fighter's world x, move and state type, life and duel foes
+every n ticks (`livepos`), `WOO_CLASH_FILM` saves frames, `WOO_CLASH_BRAINTRACE = n` turns on the brain's decision
+trace.
+
+## Authority and safety (TURNS)
 
 - The director's ledger is the damage authority. Every tick the engine life bars are set from the ledger
   (scaled to the fighter's life), and meter bars from the ledger meter.
@@ -256,11 +318,16 @@ them the skill name is shown. Captions are shown as written.
 ## Bridge maps (clash block of `data/woo_brain.zss`)
 
 Lua cannot set positions, facing, invulnerability, the camera or effects, so the director writes maps and the
-clash block applies them. Nothing in the block runs unless `map(_wc_on)` is set by the director.
+clash block applies them. Nothing in the block runs unless `map(_wc_on)` (TURNS) or `map(_wc_live)` (LIVE) is set
+by the director.
 
 | Map | Effect |
 |---|---|
-| `_wc_on` | the director owns this fighter |
+| `_wc_on` | the director owns this fighter (TURNS) |
+| `_wc_live` | live battlefield: the block runs, the brain and the combo breaker stay on |
+| `_wc_hb1`, `_wc_hb2`, `_wc_hb3` | live: the player numbers allowed to hit this fighter (stacked `hitBy` slots 5-7; 0 = unused) |
+| `_wc_tf` | TURNS: on the conductor; LIVE: on every fighter, round timer frozen |
+| `_wc_ng` | live: guard broken, no guarding for N ticks (counts down) |
 | `_wc_mv` | one-shot step along the facing direction (own units) |
 | `_wc_vx` | velocity along the facing direction while non-zero (dash-in) |
 | `_wc_turn` | one-shot turn around |
@@ -350,7 +417,10 @@ director phase explains them; the cause is not identified. A fail-open error is 
   and what each entry arms), `--menu-flow` (picks CLASH WATCH 6V6 the way the menu loop does and plays the
   6v6 to its result), `--pick-flow` (arms CLASH WATCH PICK, hands launchFight a 2 vs 2 pick, plays a scripted
   setup screen with SET PAIRS 1>2 2>1 and the lineup AS PICKED, and checks the fight is exactly 2v2 and the
-  pairs hold on every turn while all four stand), `--menu-full` (the menu check with the player's whole roster, a slow boot), `--shots`
+  pairs hold while all four stand; it runs LIVE, so the duels must stay P1 vs P4 and P3 vs P2), `--live` (a 2v2 over two rounds,
+  a 4v4 and a 6v6 played live: duels formed and switched, real knock-outs, an attached fighter's knock-out in the
+  6v6, a winner, the round inside its cap and under 2 ms of director time per tick; round 2 must be taken anew and its
+  camera must cut, since the director keeps one module table across rounds), `--menu-full` (the menu check with the player's whole roster, a slow boot), `--shots`
   (frames of every team run and one contact sheet per run in `artifacts/clash/`), `--json`. At most two
   engines run at once. It checks the match result, no `CLASH ERROR`, the self-test,
   the release line (round over, watchdog count, bounded length) and the expected scene types, and exits
@@ -372,6 +442,10 @@ director phase explains them; the cause is not identified. A fail-open error is 
 ## Known limits
 
 - Tag modes with standby fighters are not directed (the match runs as a normal watch fight).
+- LIVE: a character's own hard-coded AI can still swing at a nearer enemy now and then before the brain walks it
+  past; those hits pass through. Projectiles aimed at someone else fly through too.
+- LIVE: on a narrow stage six duels share little room, so neighbouring duels overlap at times (only duel foes can
+  hit each other, so it reads as two fights side by side).
 - Kits are derived from move data; a character whose move list names are misleading can pick odd skills
   (e.g. a combo string as a finisher). An explicit sidecar kit fixes that character.
 - Damage kinds guessed from names are approximate.

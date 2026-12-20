@@ -20,7 +20,7 @@ Flags:   -woo off            disable the brain for this run
 Other:   woo_brain.director = '<name>' hands every fighter to another director (Clash Watch); nil takes them back
 ]]
 
-local VERSION = '0.10.0-beta.3' -- keep in step with CHANGELOG.md (tests/test_repo.py enforces it)
+local VERSION = '0.11.0-beta.1' -- keep in step with CHANGELOG.md (tests/test_repo.py enforces it)
 
 local W = {
 	enabled = getCommandLineValue('-woo') ~= 'off',
@@ -34,6 +34,7 @@ local W = {
 	err = nil,       -- the brain's tick threw: it sits out the rest of that round (errRound), then starts over
 	errN = 0,        -- errors this match; three and it stays off until the next match
 	director = nil,  -- set by another director (external/mods/woo_clash.lua): the brain stands down while it is set
+	duel = nil,      -- Clash Watch live battlefield: duel[pn] = the foes P<pn> fights (the only ones that can hit it)
 	verbose = getCommandLineValue('-woo.verbose') ~= nil,
 	probe = getCommandLineValue('-woo.probe') ~= nil,
 	trace = tonumber(getCommandLineValue('-woo.trace') or ''), -- log every Nth tick per fighter
@@ -779,6 +780,44 @@ local function teamBoard(S, side)
 	return B
 end
 
+-- Clash Watch live battlefield: a fighter sees only its duel foes (W.duel[pn], written by the director); a hit
+-- from anyone else passes through it, so chasing or guarding them would be wasted.
+local function duelBoard(B, pn)
+	local foes = W.duel and W.duel[pn]
+	if not foes or #foes == 0 then return B end
+	local mine = {}
+	for _, f in ipairs(foes) do mine[f] = true end
+	local en = {}
+	for _, e in ipairs(B.enemies) do if mine[e.pn] then en[#en + 1] = e end end
+	if #en == 0 then return B end
+	local out = {}
+	for k, v in pairs(B) do out[k] = v end
+	out.enemies, out.comboedBy, out.allEnemies = en, {}, B.enemies
+	for epn, by in pairs(B.comboedBy) do if mine[epn] then out.comboedBy[epn] = by end end
+	if B.rescueFrom and not mine[B.rescueFrom.attacker.pn] then out.rescueFrom = nil end
+	return out
+end
+
+-- Live battlefield: a character's own AI and the engine's auto-turn both go for the nearest enemy, but only the duel
+-- foe can be hit. While another enemy stands nearer than the foe (and the foe is out of reach), the pilot takes over
+-- and walks the fighter past to its foe; the director lets it pass through (no push) while F.duelPass is fresh.
+local function duelPass(F, s, B, now)
+	if not B.allEnemies then return nil end
+	local foe, fd = nil, 1e9
+	for _, e in ipairs(B.enemies) do
+		local d = math.abs(e.x - s.x)
+		if d < fd then foe, fd = e, d end
+	end
+	if not foe or fd <= (F.reachW or 60) + 25 then return nil end
+	local nd = 1e9
+	for _, e in ipairs(B.allEnemies) do nd = math.min(nd, math.abs(e.x - s.x)) end
+	if nd >= fd - 10 then return nil end
+	F.holdAI, F.duelPass, F.plan = now + 3, now, nil
+	F.intent = 'TO DUEL P' .. foe.pn
+	local _, _, dxw = relLocal(s, foe)
+	return dxw >= 0 and BIT.F or BIT.B
+end
+
 -- Lore bonds between two fighters (woo/lore.txt): canon partners fight as one, rivals
 -- compete even as allies, a shared faction coordinates, strangers barely do.
 local function bond(Fa, Fb)
@@ -1185,6 +1224,10 @@ local function decide(F, s, S, B, now)
 		F.plan, F.intent = nil, ''
 		return 0
 	end
+	if s.ctrl and s.mtype ~= 'A' then
+		local pass = duelPass(F, s, B, now)
+		if pass then return pass end
+	end
 
 	local target, why = chooseFocus(F, s, B, now)
 	applyMatchup(F, target)
@@ -1513,6 +1556,11 @@ local function overmind(F, s, S, B, now)
 		F.intent = 'IGNORE BODY'
 		local _, _, dxw = relLocal(s, live)
 		return dxw >= 0 and BIT.F or BIT.B
+	end
+
+	if s.ctrl and s.mtype ~= 'A' then
+		local pass = duelPass(F, s, B, now)
+		if pass then return pass end
 	end
 
 	local target, why = chooseFocus(F, s, B, now)
@@ -2102,7 +2150,8 @@ local function step()
 	-- (helpers) are destroyed; a fighter whose AI only aims at players never wins that, and never loses.
 	local allAI = true
 	for _, F in pairs(W.F) do if not F.eligible then allAI = false end end
-	if rs == 2 and W.fightStart and allAI then
+	-- (not in a Clash Watch live battle: its director owns the end, with a frozen timer and sudden death)
+	if rs == 2 and W.fightStart and allAI and not W.duel then
 		local tot = 0
 		for _, s in pairs(S) do if s.alive then tot = tot + s.life end end
 		if not W.prog or tot < W.prog.life * 0.90 or now < W.prog.t then W.prog = {t = now, life = tot} end
@@ -2194,16 +2243,16 @@ local function step()
 			-- scouting + hit ledger, finisher discipline (power gate), fighting spirit, super call-outs
 			boards[s.side] = boards[s.side] or teamBoard(S, s.side)
 			player(pn)
-			observe(F, s, boards[s.side])
+			observe(F, s, duelBoard(boards[s.side], pn))
 			moraleTick(F, s, S, now)
-			gatePower(F, s, boards[s.side], now)
+			gatePower(F, s, duelBoard(boards[s.side], pn), now)
 			clutch(F, s, S)
-			superWatch(F, s, boards[s.side], now)
+			superWatch(F, s, duelBoard(boards[s.side], pn), now)
 		elseif (F.mode == 'overmind' or F.mode == 'pilot') and W.enabled and rs == 1 and s.alive and not s.standby then
 			-- intro: shut the gate before the first fight tick (a fighter starting with power fired on tick 1)
 			boards[s.side] = boards[s.side] or teamBoard(S, s.side)
 			player(pn)
-			gatePower(F, s, boards[s.side], now, true)
+			gatePower(F, s, duelBoard(boards[s.side], pn), now, true)
 		elseif F.clampSet ~= nil then
 			player(pn)
 			releasePower(F, s)
@@ -2212,15 +2261,15 @@ local function step()
 			boards[s.side] = boards[s.side] or teamBoard(S, s.side)
 			if F.takeover and (F.gateUntil[F.takeover] or 0) < now then
 				F.holdAI = now + 2 -- its AI loops a finisher the gate holds back (superWatch): the pilot fights instead
-				keys = decide(F, s, S, boards[s.side], now)
+				keys = decide(F, s, S, duelBoard(boards[s.side], pn), now)
 			else
 				if F.takeover then log(string.format('super HOLD end P%d %s cost=%d (gate open)', s.pn, F.def or '?', F.takeover)) end
 				F.takeover = nil
-				keys = overmind(F, s, S, boards[s.side], now)
+				keys = overmind(F, s, S, duelBoard(boards[s.side], pn), now)
 			end
 		elseif F.mode == 'pilot' and W.enabled and rs == 2 and s.alive and not s.standby then
 			boards[s.side] = boards[s.side] or teamBoard(S, s.side)
-			keys = decide(F, s, S, boards[s.side], now)
+			keys = decide(F, s, S, duelBoard(boards[s.side], pn), now)
 		end
 		if W.trace and now % W.trace == 0 and rs == 2 then
 			local e = S[s.pn % 2 + 1] or S[(s.pn == 1) and 2 or 1]

@@ -11,7 +11,7 @@ Rules are labelled in docs/CLASH.md as "extracted" (read from the reference game
 artifacts/limbus-study/FINDINGS.md) or "designed" (ours).
 ]]
 
-local R = {VERSION = '0.4.0'}
+local R = {VERSION = '0.5.0'}
 
 local floor, min, max, abs = math.floor, math.min, math.max, math.abs
 local function clamp(v, a, b) return v < a and a or (v > b and b or v) end
@@ -958,6 +958,10 @@ end
 -- ------------------------------------------------------------------ match setup (the viewer orchestrates)
 -- CLASH WATCH PICK ends on a setup screen: whether short sides are filled, how fighters choose their foes,
 -- how each side lines up, and (for SET PAIRS) who faces who. Pairs are by pick slot: side 1 slot -> side 2 slot.
+R.BATTLES = {'live', 'turns'}
+R.BATTLE_NAME = {live = 'LIVE', turns = 'TURNS'}
+R.BATTLE_HINT = {live = 'everyone fights at once, the camera follows the best fights',
+	turns = 'one exchange at a time: speed dice, coins and clashes'}
 R.MATCHUPS = {'mixup', 'rotate', 'pairs', 'style'}
 R.MATCHUP_NAME = {mixup = 'MIX-UP', rotate = 'ROTATE', pairs = 'SET PAIRS', style = 'BY STYLE'}
 R.MATCHUP_HINT = {mixup = 'a fresh foe every turn', rotate = 'the pairs shift one place every turn',
@@ -968,7 +972,8 @@ R.LINEUP_HINT = {role = 'close-range fighters in front, the hurt fall back', ord
 
 function R.setupDefaults(s)
 	s = type(s) == 'table' and s or {}
-	local out = {match = s.match, lineup = s.lineup, fill = s.fill == true, pairs = {}}
+	local out = {battle = s.battle, match = s.match, lineup = s.lineup, fill = s.fill == true, pairs = {}}
+	if not has(R.BATTLES, out.battle) then out.battle = 'live' end
 	if not has(R.MATCHUPS, out.match) then out.match = 'mixup' end
 	if not has(R.LINEUPS, out.lineup) then out.lineup = 'role' end
 	if type(s.pairs) == 'table' then
@@ -994,7 +999,7 @@ function R.setupScreen(names, prev)
 end
 
 function R.setupRows(st)
-	local rows = {{id = 'fill'}}
+	local rows = {{id = 'battle'}, {id = 'fill'}}
 	local duel = #st.names[1] <= 1 and #st.names[2] <= 1 and not st.s.fill
 	if not duel then
 		rows[#rows + 1] = {id = 'match'}
@@ -1026,7 +1031,9 @@ function R.setupInput(st, act)
 		st.done = true
 	elseif act == 'left' or act == 'right' or act == 'ok' then
 		local d = act == 'left' and -1 or 1
-		if row.id == 'fill' then
+		if row.id == 'battle' then
+			st.s.battle = cycle(R.BATTLES, st.s.battle, d)
+		elseif row.id == 'fill' then
 			st.s.fill = not st.s.fill
 		elseif row.id == 'match' then
 			st.s.match = cycle(R.MATCHUPS, st.s.match, d)
@@ -1045,12 +1052,116 @@ end
 -- label and value text of one row
 function R.setupText(st, row)
 	local s = st.s
+	if row.id == 'battle' then return 'BATTLE', R.BATTLE_NAME[s.battle], R.BATTLE_HINT[s.battle] end
 	if row.id == 'fill' then return 'TEAMS', s.fill and 'FILL TO 6' or 'AS PICKED',
 		s.fill and 'short sides get lore teammates' or 'exactly the fighters you picked' end
 	if row.id == 'match' then return 'MATCHUPS', R.MATCHUP_NAME[s.match], R.MATCHUP_HINT[s.match] end
 	if row.id == 'lineup' then return 'LINEUP', R.LINEUP_NAME[s.lineup], R.LINEUP_HINT[s.lineup] end
 	if row.id == 'pair' then return st.names[1][row.i] or '?', st.names[2][s.pairs[row.i] or 1] or '?', nil end
 	return 'START', nil, nil
+end
+
+-- ------------------------------------------------------------------ live battlefield: duels
+-- Everyone fights at once in small duels. fs = the standing fighters {pn, side, slot, faced = {[pn] = n},
+-- lastFoe, key, rivals}; k = the rotation index (ROTATE). Every fighter of the larger side takes exactly one
+-- foe on the smaller side and every fighter of the smaller side gets at least one, as evenly as it goes, so a
+-- duel is a 1 vs 1 or an outnumbered fighter against two or three. Returns {{[1] = {pns}, [2] = {pns}}, ...}.
+local function duelScore(S, a, b, mode, rng, count)
+	local v = -(count[b.pn] or 0) * 2.5 + rng:next() * 1.0
+	-- a duel already under way is kept when the battlefield is paired again (after a fall)
+	if a.cur == b.pn then v = v + 3 end
+	if mode == 'style' then
+		if R.rivals(a, b) then v = v + 4 end
+		return v
+	end
+	v = v - (a.faced[b.pn] or 0) - (a.lastFoe == b.pn and 1.5 or 0)
+	if R.rivals(a, b) then v = v + 0.5 end
+	return v
+end
+function R.assignDuels(fs, setup, rng, k)
+	setup = R.setupDefaults(setup)
+	local side = {{}, {}}
+	for _, f in ipairs(fs) do
+		f.faced = f.faced or {}
+		table.insert(side[f.side], f)
+	end
+	for s = 1, 2 do table.sort(side[s], function(a, b) return (a.slot or a.pn) < (b.slot or b.pn) end) end
+	if #side[1] == 0 or #side[2] == 0 then return {} end
+	local si = #side[1] <= #side[2] and 1 or 2 -- the smaller side (side 1 on a tie)
+	local small, large = side[si], side[3 - si]
+	local foe, count = {}, {}
+	local mode = setup.match
+	if mode == 'rotate' then
+		for i, l in ipairs(large) do
+			local s = small[((i - 1 + (k or 0)) % #small) + 1]
+			foe[l.pn], count[s.pn] = s, (count[s.pn] or 0) + 1
+		end
+	else
+		if mode == 'pairs' then
+			for _, l in ipairs(large) do
+				local want
+				if l.side == 1 then
+					want = setup.pairs[l.slot]
+					for _, s in ipairs(small) do if s.slot == want then foe[l.pn] = s end end
+				else
+					for _, s in ipairs(small) do
+						if setup.pairs[s.slot] == l.slot and not foe[l.pn] then foe[l.pn] = s end
+					end
+				end
+				if foe[l.pn] then count[foe[l.pn].pn] = (count[foe[l.pn].pn] or 0) + 1 end
+			end
+		end
+		-- the rest choose: first every fighter of the smaller side gets one, then the leftovers join the
+		-- duel that suits them best (fewest fighters already on that foe)
+		local free = {}
+		for _, l in ipairs(large) do if not foe[l.pn] then free[#free + 1] = l end end
+		for i = #free, 2, -1 do
+			local j = floor(rng:next() * i) + 1
+			free[i], free[j] = free[j], free[i]
+		end
+		for _, l in ipairs(free) do
+			local best, bv
+			local need = false
+			for _, s in ipairs(small) do if not count[s.pn] then need = true end end
+			for _, s in ipairs(small) do
+				if not need or not count[s.pn] then
+					local v = duelScore(nil, l, s, mode, rng, count)
+					if not bv or v > bv then best, bv = s, v end
+				end
+			end
+			foe[l.pn], count[best.pn] = best, (count[best.pn] or 0) + 1
+		end
+		-- set pairs can leave a fighter of the smaller side alone: move it a partner from a crowded duel
+		for _, s in ipairs(small) do
+			if not count[s.pn] then
+				for _, l in ipairs(large) do
+					local cur = foe[l.pn]
+					if (count[cur.pn] or 0) > 1 then
+						count[cur.pn] = count[cur.pn] - 1
+						foe[l.pn], count[s.pn] = s, 1
+						break
+					end
+				end
+			end
+		end
+	end
+	local duels = {}
+	for _, s in ipairs(small) do
+		local d = {[si] = {s.pn}, [3 - si] = {}}
+		for _, l in ipairs(large) do if foe[l.pn] == s then table.insert(d[3 - si], l.pn) end end
+		if #d[3 - si] > 0 then duels[#duels + 1] = d end
+	end
+	return duels
+end
+-- pn -> the foes it fights (and the only fighters that may hit it)
+function R.duelFoes(duels)
+	local out = {}
+	for _, d in ipairs(duels) do
+		for s = 1, 2 do
+			for _, pn in ipairs(d[s]) do out[pn] = d[3 - s] end
+		end
+	end
+	return out
 end
 
 -- Headless round: used by the tests and the balance check. Returns winner side, turns, scenes, beats.

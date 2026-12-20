@@ -1,6 +1,6 @@
 """Clash Watch engine check: real matches through run_match.py, judged from the brain log.
 
-usage: python woo/tools/clash_check.py --quick | --teams | --fault | --menu | --menu-flow | --pick-flow | --menu-full
+usage: python woo/tools/clash_check.py --quick | --teams | --fault | --live | --menu | --menu-flow | --pick-flow | --menu-full
                                       [--shots] [--json] [--jobs 2] [--seed 3]
        python woo/tools/clash_check.py --show [--size 6] [--seed N]
 
@@ -9,16 +9,19 @@ usage: python woo/tools/clash_check.py --quick | --teams | --fault | --menu | --
 --teams  2v2 canon duo vs rivals, 4v4 one-series team vs mixed, and a 6v6 (Team 7 and friends against the
          Akatsuki; fighters 5 and 6 of a side ride the stage's attached slots): resonance, follow-ups, a fated
          clash, a knock-out of an attached fighter and a round result.
+--live   BATTLE: LIVE (the default): a 2v2, a 4v4 and a 6v6 where everyone fights at once in duels. Each must
+         form duels, re-pair them (mix-up), knock fighters out for real (an attached one in the 6v6) and end
+         with a winner. --quick, --teams and --fault run BATTLE: TURNS.
 --fault  a 6v6 whose players 1-8 on one side are weak and whose attached fighters are strong, so a fighter
          is held down for its side; the first scene after the hold raises an injected error. The round must
          still end with a winner (the fight is handed back to the engine).
 --menu   boots the player's motif (an unchanged copy, small select list) and screenshots the main menu with
          CLASH WATCH 6V6, CLASH WATCH PICK and WATCH selected; checks each arms the director (or does not).
          --menu-full does the same with the whole roster (slow boot).
---menu-flow  picks CLASH WATCH 6V6 the way the menu loop does and plays the launched 6v6 to its result.
+--menu-flow  picks CLASH WATCH 6V6 the way the menu loop does and plays the launched 6v6 (BATTLE: LIVE) to its result.
 --pick-flow  arms CLASH WATCH PICK, hands launchFight the select screen's result (2 vs 2), plays a scripted
-         setup screen (SET PAIRS 1>2 2>1, lineup AS PICKED) and plays the fight out: exactly 2v2, the pairs
-         hold on every turn while all four stand, setup screen frames in the contact sheet.
+         setup screen (BATTLE LIVE, SET PAIRS 1>2 2>1, lineup AS PICKED) and plays the fight out: exactly 2v2,
+         the set duels hold while all four stand, setup screen frames in the contact sheet.
 --shots  team and fault runs save frames at the scene moments; one contact sheet per run goes to
          artifacts/clash/<run>.jpg (about 1920 px wide).
 --show   one seeded lore-team fight in a normal window with sound at normal speed (run_match --visible);
@@ -76,6 +79,15 @@ KIDS = ["chars_fix/G6_Naruto_Kid_1_Tail/G6_Naruto_Kid_1_Tail.def", "chars_fix/G6
         "chars_fix/Naruto Baryon Final/Naruto Baryon Final.def", "chars_fix/Sasuke Rinnegan Final/Sasuke Rinnegan Final.def"]
 GODS = ["chars_fix/Goku OP/Goku OP.def", "chars_fix/VEGETA Omni God/VEGETA Omni God.def", "chars_fix/Beast Gohan/Beast Gohan.def",
         "chars_fix/Goku Omni Good/Goku Omni Good.def", "chars_fix/Yamcha_UI/Yamcha_UI.def", "chars_fix/Goku OP SSJ Blue/Goku OP SSJ Blue.def"]
+LIVE = [
+    # two rounds: the director's module table lives across rounds, so round 2 must start clean (camera free, duels anew)
+    {"name": "live-2v2", "tmode": 1, "battle": "live", "rounds": 2, "expect": ["duels", "live_ko", "round2"],
+     "p": ["chars_fix/Naruto/Naruto.def", "chars_fix/Pain NZC/Pain NZC.def",
+           "chars_fix/Sasuke Final/Sasuke Final.def", "chars_fix/Itachi/Itachi.def"]},
+    dict(TEAMS[1], name="live-4v4-straw-hats-vs-mixed", battle="live", expect=["duels", "switch", "live_ko"]),
+    {"name": "live-6v6-team7-vs-akatsuki", "teams": [KONOHA, AKATSUKI], "battle": "live",
+     "expect": ["six", "duels", "switch", "live_ko", "live_attached_ko"]},
+]
 FAULT = {"name": "6v6-hold-fault", "teams": [KIDS, GODS], "fault": "afterHold", "focus": 1, "expect": ["six", "hold"]}
 TEAM_EXPECT = ["resonance", "followup", "fated"]
 # round length caps in ticks at normal speed (60 per second)
@@ -98,6 +110,8 @@ def loader(name, case):
         lines.append(f"WOO_CLASH_FAULT = {{{case['fault']} = true{focus}}}")
     if case.get("shots"):
         lines.append(f"WOO_CLASH_SHOTS = {int(case['shots'])}")
+    if case.get("battle"):
+        lines.append(f"WOO_CLASH_SETUP = {{battle = '{case['battle']}'}}")
     if case.get("kit"):
         kits = ", ".join(f"[{pn}] = '{f}'" for pn, f in case["kit"].items())
         lines.append(f"WOO_CLASH_KITFILE = {{{kits}}}")
@@ -135,7 +149,7 @@ def run_case(case, seed, clash_flag, timeout):
     if case.get("shots") and shots.exists():
         for f in shots.glob("*.png"):
             f.unlink()
-    args = [sys.executable, str(TOOLS / "run_match.py"), "--rounds", "1", "--speed", "1", "--time", "99",
+    args = [sys.executable, str(TOOLS / "run_match.py"), "--rounds", str(case.get("rounds", 1)), "--speed", "1", "--time", "99",
             "--timeout", str(timeout), "--box", name, "--log", log, "--module", loader(name, case)]
     if case.get("shots"):
         args += ["--shot1", "999999"]  # full-size window so the frames are 1920x1080 (the shot itself never fires)
@@ -181,6 +195,9 @@ def judge(case, code, text, logtext, wall):
         try:
             rounds = json.loads(res[0]).get("rounds") or []
             winner = rounds[0] if rounds else None
+            r["round_winners"] = rounds
+            if len(rounds) < case.get("rounds", 1):
+                fail(f"expected {case.get('rounds', 1)} rounds, the engine reported {rounds}")
         except ValueError:
             pass
     if winner is None and faulty:
@@ -199,6 +216,8 @@ def judge(case, code, text, logtext, wall):
         fail("director error: " + errors[0][20:300])
     if not any("CLASH SELFTEST PASS" in ln for ln in clash):
         fail("rules self-test did not log PASS")
+    if case.get("battle") == "live":
+        return judge_live(case, r, fail, clash, size)
     if not any(" CLASH take " in ln for ln in clash):
         fail("the director never took the fight")
     rel = [re.search(r"release \(([^)]*)\) after (\d+) ticks: scenes (\d+) watchdog (\d+) perf avg ([\d.]+) ms max ([\d.]+) ms", ln)
@@ -233,6 +252,66 @@ def judge(case, code, text, logtext, wall):
         "attached_ko": any(re.search(r" CLASH ko P(9|10|11|12) down .*\(attached\)", ln) for ln in clash),
         "hold": any(" CLASH hold P" in ln for ln in clash),
     }
+    r["seen"] = sorted(k for k, v in found.items() if v)
+    for want in case.get("expect", []):
+        if not found.get(want):
+            fail(f"expected a '{want}' event in the log")
+    return r
+
+
+def live_found(clash):
+    return {
+        "resonance": any(" CLASH resonance " in ln for ln in clash),
+        "fated": any(" CLASH moment fated " in ln for ln in clash),
+        "six": any(" fighters 12 (6v6) " in ln for ln in clash),
+        "duels": any(" CLASH duels start " in ln for ln in clash),
+        "switch": any(re.search(r" CLASH duels (switch|rotate) ", ln) for ln in clash),
+        "live_ko": any(" CLASH moment ko " in ln for ln in clash),
+        "live_attached_ko": any(re.search(r" CLASH moment ko P(9|10|11|12) ", ln) for ln in clash),
+        "hold": any(" CLASH hold P" in ln for ln in clash),
+        "super": any(" CLASH moment super " in ln for ln in clash),
+        "clash": any(" CLASH moment clash " in ln for ln in clash),
+        "guardbreak": any(" CLASH moment guardbreak " in ln for ln in clash),
+        "round2": any(" CLASH live take round 2 " in ln for ln in clash),
+    }
+
+
+def judge_live(case, r, fail, clash, size):
+    """BATTLE: LIVE: everyone fights at once; the round ends by real knock-outs under the live director."""
+    if not any(" CLASH live take " in ln for ln in clash):
+        fail("the live director never took the fight")
+    rel = [re.search(r"live release \(([^)]*)\) after (\d+) ticks: switches (\d+) focus (\d+) holds (\d+) passes (\d+) rushes (\d+) "
+                     r"sudden (\d+) moments (.*)$", ln)
+           for ln in clash]
+    rel = [m for m in rel if m]
+    takes = sum(1 for ln in clash if " CLASH live take " in ln)
+    if takes != len(rel):
+        fail(f"{takes} live takes but {len(rel)} releases (a round was taken twice or never released)")
+    for m in rel[:-1]:
+        if m.group(1) != "round over":
+            fail(f"live director released for '{m.group(1)}' in an earlier round")
+        if int(m.group(4)) < 1:
+            fail("an earlier round's camera never cut once")
+    if rel:
+        m = rel[-1]
+        if len(rel) > 1 and int(m.group(4)) < 2:
+            fail(f"round {len(rel)} camera cut only {m.group(4)} times (stale focus lock from the round before?)")
+        r.update({"release": m.group(1), "round_ticks": int(m.group(2)), "round_s_at_60fps": round(int(m.group(2)) / 60, 1),
+                  "switches": int(m.group(3)), "focus_cuts": int(m.group(4)), "holds": int(m.group(5)),
+                  "passes": int(m.group(6)), "rushes": int(m.group(7)), "sudden": int(m.group(8)), "moments": m.group(9)})
+        if m.group(1) != "round over":
+            fail(f"live director released for '{m.group(1)}', not at the round's end")
+        if int(m.group(2)) > CAP_TICKS.get(size, CAP_TICKS[4]):
+            fail(f"round too long: {m.group(2)} ticks")
+    else:
+        fail("no live release line (round never ended under the live director)")
+    perf = [re.search(r"live perf avg ([\d.]+) ms max ([\d.]+) ms slow (\d+)", ln) for ln in clash]
+    perf = [m for m in perf if m]
+    if perf:
+        r["director_ms_avg"], r["director_ms_max"] = float(perf[-1].group(1)), float(perf[-1].group(2))
+        if r["director_ms_avg"] > 2.0:
+            fail(f"live director too slow: {r['director_ms_avg']} ms a tick on average")
+    found = live_found(clash)
     r["seen"] = sorted(k for k, v in found.items() if v)
     for want in case.get("expect", []):
         if not found.get(want):
@@ -275,8 +354,8 @@ local FLOW = __FLOW__
 local PICK = __PICK__
 if FLOW then WOO_CLASH_SHOTS = 40 end
 if PICK then
-	-- the setup screen: MATCHUPS to SET PAIRS, LINEUP to AS PICKED, pair 1 to foe 2, pair 2 to foe 1, START
-	WOO_CLASH_SETUP_KEYS = {'down', 'right', 'right', 'down', 'right', 'down', 'right', 'down', 'right', 'down', 'ok'}
+	-- the setup screen: BATTLE stays LIVE, MATCHUPS to SET PAIRS, LINEUP to AS PICKED, pair 1 to foe 2, pair 2 to foe 1, START
+	WOO_CLASH_SETUP_KEYS = {'down', 'down', 'right', 'right', 'down', 'right', 'down', 'right', 'down', 'right', 'down', 'ok'}
 	WOO_CLASH_SETUP_SHOTS = {4, 28, 60, 86}
 end
 local want, n = {'clashwatch', 'clashpick', 'watch'}, 0
@@ -447,7 +526,7 @@ def run_menu(timeout, full=False, flow=False, pick=False):
         clash = [ln for ln in log.splitlines() if " CLASH " in ln]
         launch = [ln for ln in clash if " CLASH launch " in ln]
         r["launch"] = launch[-1].split(" CLASH ", 1)[1][:400] if launch else None
-        rel_line = [ln for ln in clash if " CLASH release (" in ln]
+        rel_line = [ln for ln in clash if " CLASH release (" in ln or " CLASH live release (" in ln]
         r["release"] = rel_line[-1].split(" CLASH ", 1)[1][:200] if rel_line else None
         if bad:
             fail("flow error: " + bad.group(1)[:300])
@@ -483,30 +562,30 @@ def pick_verdict(r, fail, clash, launch, rel_line, shots, log):
     """CLASH WATCH PICK: the 2 vs 2 picked stays 2 vs 2, the scripted setup is applied and the pairs hold."""
     chosen = [ln for ln in clash if " CLASH setup chosen: " in ln]
     r["setup"] = chosen[-1].split(" CLASH ", 1)[1][:200] if chosen else None
-    if not chosen or "teams as picked, matchups pairs, lineup order, pairs 1>2 2>1" not in chosen[-1]:
+    if not chosen or "battle live, teams as picked, matchups pairs, lineup order, pairs 1>2 2>1" not in chosen[-1]:
         fail("the scripted setup screen did not produce SET PAIRS 1>2 2>1 with the lineup as picked: " + str(r["setup"]))
     if not launch or " pick 2v2 " not in launch[-1]:
         fail("CLASH WATCH PICK did not field exactly the 2 vs 2 picked: " + str(r["launch"]))
     if not any(" fighters 4 (2v2) " in ln for ln in clash):
         fail("the fight did not hold 4 fighters (2v2)")
-    if not any(" CLASH setup: matchups pairs, lineup order" in ln for ln in clash):
-        fail("the fight did not run with the chosen setup")
-    # P1 (side 1 slot 1) faces P4 (side 2 slot 2), P3 (slot 2) faces P2 (slot 1), while all four stand
-    want = {"P1": "P4", "P3": "P2", "P4": "P1", "P2": "P3"}
+    if not any(" CLASH setup: battle live, matchups pairs, lineup order" in ln for ln in clash):
+        fail("the fight did not run live with the chosen setup")
+    # P1 (side 1 slot 1) duels P4 (side 2 slot 2), P3 (slot 2) duels P2 (slot 1), while all four stand
+    want = {"P1 vs P4", "P3 vs P2"}
     checked, broken = 0, []
     for ln in clash:
-        m = re.search(r" CLASH turn (\d+) .* targets (.*)$", ln)
+        m = re.search(r" CLASH duels (\w+) t (\d+): (.*)$", ln)
         if not m:
             continue
-        got = dict(x.split(">") for x in m.group(2).split())
-        if set(got) != set(want):
-            break  # someone is down: from here the pairs fall back to a mix-up
+        if m.group(1) == "fall":
+            break  # someone is down: from here the survivors gang up
         checked += 1
+        got = {x.strip() for x in m.group(3).split(",")}
         if got != want:
-            broken.append(f"turn {m.group(1)}: {m.group(2)}")
-    r["pair_turns_checked"] = checked
+            broken.append(f"{m.group(1)} t {m.group(2)}: {m.group(3)}")
+    r["pair_duels_checked"] = checked
     if checked == 0:
-        fail("no turn with all four standing was logged")
+        fail("no duel line with all four standing was logged")
     if broken:
         fail("the set pairs did not hold: " + "; ".join(broken[:3]))
     if not rel_line or "round over" not in rel_line[-1]:
@@ -550,6 +629,7 @@ def main():
     ap.add_argument("--menu-flow", action="store_true", help="launch CLASH WATCH 6V6 from the menu and play it out")
     ap.add_argument("--pick-flow", action="store_true", help="CLASH WATCH PICK 2v2 with a scripted setup screen, played out")
     ap.add_argument("--fault", action="store_true", help="6v6 with a fighter held down and an injected error")
+    ap.add_argument("--live", action="store_true", help="BATTLE: LIVE 2v2, 4v4 and 6v6, everyone at once")
     ap.add_argument("--shots", action="store_true", help="frames and a contact sheet per team/fault run")
     ap.add_argument("--show", action="store_true", help="watch one seeded lore-team fight (window and sound)")
     ap.add_argument("--size", type=int, default=6, help="--show team size (1-6)")
@@ -563,9 +643,11 @@ def main():
     BOX.mkdir(parents=True, exist_ok=True)
     if a.show:
         sys.exit(show(max(1, min(6, a.size)), a.seed, max(1, a.rounds), a.framerate))
-    if not (a.quick or a.teams or a.fault or a.menu or a.menu_full or a.menu_flow or a.pick_flow):
-        ap.error("pick --quick, --teams, --fault, --menu, --menu-flow, --pick-flow, --menu-full or --show")
-    cases = (QUICK if a.quick else []) + (TEAMS if a.teams else []) + ([FAULT] if a.fault else [])
+    if not (a.quick or a.teams or a.fault or a.live or a.menu or a.menu_full or a.menu_flow or a.pick_flow):
+        ap.error("pick --quick, --teams, --fault, --live, --menu, --menu-flow, --pick-flow, --menu-full or --show")
+    turns = [dict(c, battle=c.get("battle", "turns")) for c in (QUICK if a.quick else []) + (TEAMS if a.teams else [])
+             + ([FAULT] if a.fault else [])]
+    cases = turns + (LIVE if a.live else [])
     if a.shots:
         cases = [dict(c, shots=40) if (c.get("teams") or c.get("tmode")) else c for c in cases]
     flag = has_clash_flag()
@@ -586,7 +668,7 @@ def main():
     if a.teams:
         seen = set()
         for r in results:
-            if r["fighters"] > 2 and not r["name"].endswith("fault"):
+            if r["fighters"] > 2 and not r["name"].endswith("fault") and not r["name"].startswith("live-"):
                 seen.update(r.get("seen", []))
         for want in TEAM_EXPECT:
             if want not in seen:

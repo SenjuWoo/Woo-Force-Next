@@ -412,7 +412,8 @@ function V.setupDraw(st, R, now)
 	V.text('suS1', 18, roster(1), 640, 98, C[1], 255, 1, 0)
 	V.text('suVs', 16, 'VS', 640, 120, C.white, 200, 1, 0)
 	V.text('suS2', 18, roster(2), 640, 142, C[2], 255, 1, 0)
-	local y0, step = 200, 40
+	-- six pairs and the BATTLE row still clear the hint line (y 648)
+	local y0, step = 200, math.min(40, math.floor(360 / math.max(1, #st.rows - 1)))
 	local pairsShown, gap = false, 0
 	for i, row in ipairs(st.rows) do
 		if row.id == 'pair' and not pairsShown then gap = 30 end

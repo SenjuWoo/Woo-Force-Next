@@ -28,6 +28,7 @@
 !/external/mods/woo_clash.lua
 !/external/mods/woo_clash_rules.lua
 !/external/mods/woo_clash_show.lua
+!/external/mods/woo_clash_live.lua
 
 /woo/*
 !/woo/duos.txt

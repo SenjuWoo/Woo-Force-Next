@@ -414,15 +414,80 @@ do
 	local F2 = R.formation(S2, 1)
 	check('setup.lineup_role', F2[3].d < F2[1].d)
 end
+-- live battlefield duels
+do
+	local function fs(n1, n2)
+		local out = {}
+		for i = 1, n1 do out[#out + 1] = {pn = 2 * i - 1, side = 1, slot = i} end
+		for i = 1, n2 do out[#out + 1] = {pn = 2 * i, side = 2, slot = i} end
+		return out
+	end
+	local function covered(duels, list)
+		local seen, ok = {}, true
+		for _, d in ipairs(duels) do
+			if #d[1] < 1 or #d[2] < 1 or (#d[1] > 1 and #d[2] > 1) then ok = false end
+			for s = 1, 2 do for _, pn in ipairs(d[s]) do if seen[pn] then ok = false end seen[pn] = true end end
+		end
+		for _, f in ipairs(list) do if not seen[f.pn] then ok = false end end
+		return ok
+	end
+	local rng = R.rng(4)
+	local P = R.assignDuels(fs(2, 2), {match = 'pairs', pairs = {[1] = 2, [2] = 1}}, rng)
+	local F = R.duelFoes(P)
+	check('duels.pairs', #P == 2 and F[1][1] == 4 and F[3][1] == 2 and F[4][1] == 1 and F[2][1] == 3)
+	for _, n in ipairs({{3, 2}, {2, 3}, {6, 6}, {1, 3}, {6, 4}, {4, 6}}) do
+		for _, m in ipairs(R.MATCHUPS) do
+			local list = fs(n[1], n[2])
+			local d = R.assignDuels(list, {match = m, pairs = {[1] = 1, [2] = 1, [3] = 1}}, rng, 3)
+			check('duels.cover_' .. m .. '_' .. n[1] .. 'v' .. n[2], covered(d, list) and #d == math.min(n[1], n[2]))
+		end
+	end
+	local r0 = R.duelFoes(R.assignDuels(fs(3, 3), {match = 'rotate'}, rng, 0))
+	local r1 = R.duelFoes(R.assignDuels(fs(3, 3), {match = 'rotate'}, rng, 1))
+	check('duels.rotate_shifts', r0[1][1] == 2 and r1[1][1] ~= 2, tostring(r0[1][1]) .. ' ' .. tostring(r1[1][1]))
+	-- mix-up: the faced record spreads the duels; in six re-pairings of a 4v4 everyone meets at least three foes
+	local list = fs(4, 4)
+	for _ = 1, 6 do
+		local d = R.duelFoes(R.assignDuels(list, {match = 'mixup'}, rng))
+		for _, f in ipairs(list) do
+			local e = d[f.pn][1]
+			f.faced[e] = (f.faced[e] or 0) + 1
+			f.lastFoe = e
+		end
+	end
+	local spread = true
+	for _, f in ipairs(list) do
+		local n = 0
+		for _ in pairs(f.faced) do n = n + 1 end
+		if n < 3 then spread = false end
+	end
+	check('duels.mixup_spreads', spread)
+	local a = {pn = 1, side = 1, slot = 1, key = 'a', rivals = {'b'}, groups = {}, partners = {}}
+	local b = {pn = 4, side = 2, slot = 2, key = 'b', rivals = {'a'}, groups = {}, partners = {}}
+	local c = {pn = 2, side = 2, slot = 1, groups = {}, partners = {}, rivals = {}}
+	local c2 = {pn = 3, side = 1, slot = 2, groups = {}, partners = {}, rivals = {}}
+	local hits = 0
+	for i = 1, 20 do
+		local d = R.duelFoes(R.assignDuels({a, b, c, c2}, {match = 'style'}, R.rng(i)))
+		if d[1][1] == 4 then hits = hits + 1 end
+	end
+	check('duels.style_rivals', hits >= 18, tostring(hits))
+	check('setup.battle_default', R.setupDefaults({}).battle == 'live' and R.setupDefaults({battle = 'turns'}).battle == 'turns')
+end
+
 -- the setup screen model
 do
 	local st = R.setupScreen({{'NARUTO', 'SAKURA'}, {'ITACHI', 'KISAME', 'PAIN'}})
 	local ids = {}
 	for _, r in ipairs(st.rows) do ids[#ids + 1] = r.id end
-	check('screen.rows', table.concat(ids, ',') == 'fill,match,lineup,start', table.concat(ids, ','))
-	R.setupInput(st, 'down')
+	check('screen.rows', table.concat(ids, ',') == 'battle,fill,match,lineup,start', table.concat(ids, ','))
+	check('screen.live_default', st.s.battle == 'live')
+	R.setupInput(st, 'right')
+	check('screen.battle_turns', st.s.battle == 'turns')
+	R.setupInput(st, 'right')
+	R.setupInput(st, 'down') R.setupInput(st, 'down')
 	R.setupInput(st, 'right') R.setupInput(st, 'right')
-	check('screen.pairs_mode', st.s.match == 'pairs' and #st.rows == 6, st.s.match .. ' ' .. #st.rows)
+	check('screen.pairs_mode', st.s.match == 'pairs' and #st.rows == 7, st.s.match .. ' ' .. #st.rows)
 	check('screen.cursor_kept', st.rows[st.cur].id == 'match')
 	R.setupInput(st, 'down') R.setupInput(st, 'down')
 	check('screen.on_pair_row', st.rows[st.cur].id == 'pair' and st.rows[st.cur].i == 1)
@@ -435,11 +500,11 @@ do
 	R.setupInput(st, 'ok')
 	check('screen.fill_toggle', st.s.fill == true)
 	check('screen.not_done', not st.done)
-	R.setupInput(st, 'up')
+	R.setupInput(st, 'up') R.setupInput(st, 'up')
 	check('screen.wrap_to_start', st.rows[st.cur].id == 'start')
 	check('screen.start', R.setupInput(st, 'ok') == true)
 	local duel = R.setupScreen({{'A'}, {'B'}})
-	check('screen.duel_rows', #duel.rows == 2)
+	check('screen.duel_rows', #duel.rows == 3)
 	local keep = R.setupScreen({{'A', 'B'}, {'C'}}, {match = 'rotate', pairs = {[1] = 5, [4] = 1}})
 	check('screen.prev_kept', keep.s.match == 'rotate' and keep.s.pairs[1] == 1 and keep.s.pairs[4] == nil and keep.s.pairs[2] == 1)
 end

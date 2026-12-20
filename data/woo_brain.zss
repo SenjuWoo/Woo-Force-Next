@@ -89,14 +89,24 @@ ignoreHitPause if !isHelper && roundState = 2 && !map(_wc_on) {
 #   map(_wc_np)   1 = walking or running to a place: no player push, drawn behind the others
 #   map(_wc_stop) one-shot: stop horizontal motion (end of a dash)   map(_wc_kb) one-shot: recoil, backward speed
 #   map(_wc_back) 1 = back rank of the formation: drawn behind the front rank
+# Live battlefield (map(_wc_live) instead of _wc_on: the engine is the damage authority, the combo breaker
+# stays on, the brain pilots): only the fighter's current duel foes can hit it.
+#   map(_wc_hb1..3) player numbers allowed to hit this fighter (their helpers and projectiles too; 0 = unused)
 # The conductor (map(_wc_cond), one fighter) owns the screen-wide effects:
 #   map(_wc_tf)   1 = round timer frozen     map(_wc_zs) zoom scale (0 = off) at (_wc_zx, _wc_zy)
 #   map(_wc_bg)   background brightness multiplier (0 = off)
 #   map(_wc_shk)  one-shot: screen shake for N ticks, amplitude _wc_sha
 #   map(_wc_hs)   one-shot: impact freeze (hit-stop) for N ticks
-ignoreHitPause if !isHelper && map(_wc_on) {
+ignoreHitPause if !isHelper && (map(_wc_on) || map(_wc_live)) {
 	# pos x is camera-relative and posSet is not: compare and report in world units
 	map(_wc_wx) := pos x + cameraPos x;
+	# live: every fighter holds the round timer (not only the conductor), so one fighter in an odd state cannot let it run
+	if map(_wc_live) && map(_wc_tf) { assertSpecial{flag: timerFreeze} }
+	# live: guard broken (the director counts blocked hits); the fighter cannot guard for map(_wc_ng) ticks
+	if map(_wc_ng) > 0 {
+		assertSpecial{flag: noStandGuard; flag2: noCrouchGuard; flag3: noAirGuard}
+		map(_wc_ng) := map(_wc_ng) - 1;
+	}
 	if map(_wc_mv) != 0 {
 		posAdd{x: map(_wc_mv)}
 		map(_wc_mv) := 0;
@@ -137,6 +147,10 @@ ignoreHitPause if !isHelper && map(_wc_on) {
 		map(_wc_kb) := 0;
 	}
 	if map(_wc_inv) { notHitBy{value: SCA; time: 1} }
+	# stack slots are OR-ed together (vulnerable to any listed foe) and AND-ed with the character's own slots
+	if map(_wc_hb1) > 0 { hitBy{playerno: map(_wc_hb1); slot: 5; stack: 1; time: 1} }
+	if map(_wc_hb2) > 0 { hitBy{playerno: map(_wc_hb2); slot: 6; stack: 1; time: 1} }
+	if map(_wc_hb3) > 0 { hitBy{playerno: map(_wc_hb3); slot: 7; stack: 1; time: 1} }
 	if map(_wc_noko) { assertSpecial{flag: noKO} }
 	# The director's ledger says this fighter is beaten: a real KO (Lua's setLife(0) leaves it standing).
 	if map(_wc_kill) && alive {

@@ -1,4 +1,4 @@
-# Known issues (source 0.10.0-beta.3)
+# Known issues (source 0.11.0-beta.1)
 
 This is a BETA. These are the problems the author knows about; there will be others.
 
@@ -22,6 +22,14 @@ This is a BETA. These are the problems the author knows about; there will be oth
 - **Brain-independent stalls.** Some characters deadlock or become unkillable by their own design; the brain cannot fix them (checked with `-woo off`).
   Examples: *platinum sperm vs Titan Colossal* (both transform at the start and one fighter sits in an untouchable state at 100 life);
   *Hakari Kinji*'s Jackpot (full power and full regeneration) outlasts a round. The stall breaker ends such a round as a time over after 2 minutes.
+- **Clash Watch LIVE: CLASH! trades are rare.** The trade call-out needs both fighters of a duel to take a fresh hit
+  within 20 ticks; AI fighters seldom trade, and none fired in the test battles (2v2 over three rounds, 4v4, 6v6).
+  GUARD BREAK! fires now and then (seen in the 4v4).
+- **Power-tier defence is inverted for MUGEN-format characters.** The brain multiplies each fighter's defence by its tier
+  (0.90 at tier 1 up to 1.15 at tier 6, plus second wind and resonance) with `DefenceMulSet`. Ikemen applies that value as
+  1/value for characters without an Ikemen version in their def (most of this roster), so a strong fighter takes slightly
+  more damage instead of less; the attack side of the tier scaling works as meant. Found 2026-12-19; not changed yet
+  because fixing it shifts Watch-mode balance and needs a new ladder. Clash Watch LIVE does not use it for its pace.
 - **One-frame super flash.** A super that starts too early is cancelled on its first tick, but the character's own super pause has already begun.
   About 0.4 cancels per fighter per round in 2v2. Only an engine change would remove the flash; holding the AI instead would replace the character's
   own AI with the brain for long stretches, which costs more identity than it saves.

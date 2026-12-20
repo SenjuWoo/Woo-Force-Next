@@ -20,7 +20,7 @@ Fails open: any error logs " CLASH ERROR ", hands every fighter back and the rou
 watch fight. Every scene has a tick budget; a stuck scene is cut and the ledger result still stands.
 ]]
 
-local VERSION = '0.4.0'
+local VERSION = '0.5.0'
 
 local function req(name, path)
 	local ok, m = pcall(require, name)
@@ -29,6 +29,7 @@ local function req(name, path)
 end
 local R = req('external.mods.woo_clash_rules', 'external/mods/woo_clash_rules.lua')
 local V = req('external.mods.woo_clash_show', 'external/mods/woo_clash_show.lua')
+local Live = req('external.mods.woo_clash_live', 'external/mods/woo_clash_live.lua')
 
 local D = {VERSION = VERSION, R = R, V = V, E = {}, owned = false, stats = {}}
 woo_clash = D
@@ -284,6 +285,11 @@ local function pinFramerate(on)
 	end
 end
 D.pinFramerate = pinFramerate
+
+-- BATTLE: LIVE (woo_clash_live.lua) shares the fighter list, logging, test shots and the render-rate pin
+Live.init({D = D, R = R, V = V, log = log, flush = flush, shot = shot, setMap = setMap, pinFramerate = pinFramerate,
+	buildFighters = buildFighters, seedFor = seedFor})
+D.live = Live
 
 local function freeze(e)
 	player(e.pn)
@@ -1585,6 +1591,24 @@ local function idleCheck()
 			log(ok and string.format('SELFTEST PASS (%d checks)', n) or ('SELFTEST FAIL ' .. table.concat(fails, ', ')))
 		end
 		log('clash watch on (' .. how .. ')')
+		local setup = D.currentSetup()
+		if setup.battle == 'live' then
+			-- everyone fights at once: the brain keeps piloting, the live module directs (duels, camera, moments)
+			D.armState = 'done'
+			if woo_brain then woo_brain.director = nil end
+			D.prof = {sum = 0, n = 0, max = 0, slow = 0, ph = {}, slowAt = {}}
+			D.t = 0
+			-- fail open: an error while taking over leaves the round to the brain, with the live maps and HUD restored
+			local ok, took = pcall(Live.take, setup)
+			if ok and took then
+				D.owned = 'live'
+			elseif not ok then
+				log('CLASH ERROR live take: ' .. tostring(took))
+				D.failedKey = key
+				pcall(Live.release, 'error')
+			end
+			return
+		end
 		if woo_brain then woo_brain.director = 'clash' end
 		D.armState, D.armT = 'arming', 0
 		return
@@ -1612,6 +1636,30 @@ hook.add('loop', 'woo_clash', function()
 		return
 	end
 	if D.owned and not D.fpsPinned then pinFramerate(true) end
+	if D.owned == 'live' then
+		if not player(1) or roundState() >= 3 then
+			pcall(Live.release, roundState and roundState() >= 3 and 'round over' or 'match over')
+			D.owned = false
+			return
+		end
+		local t0 = os.clock()
+		local ok, e = pcall(Live.tick)
+		local dt = os.clock() - t0
+		D.t = (D.t or 0) + 1
+		D.prof.sum, D.prof.n, D.prof.max = D.prof.sum + dt, D.prof.n + 1, max(D.prof.max, dt)
+		if dt > 1 / 60 then D.prof.slow = D.prof.slow + 1 end
+		if not ok then
+			buf[#buf + 1] = os.date('%Y-%m-%d %H:%M:%S ') .. 'CLASH ERROR ' .. tostring(e) .. ' (live: duels lifted; the round goes on as a normal watch fight)'
+			D.errors = (D.errors or 0) + 1
+			D.failedKey = D.key
+			pcall(Live.release, 'error')
+			D.owned = false
+			flush()
+		elseif D.t % 600 == 0 then
+			log(string.format('live perf avg %.3f ms max %.3f ms slow %d', D.prof.sum / D.prof.n * 1000, D.prof.max * 1000, D.prof.slow))
+		end
+		return
+	end
 	if not D.owned then
 		local ok, e = pcall(idleCheck)
 		if not ok then failOpen(e) end
@@ -2055,8 +2103,8 @@ function D.runSetup(picked)
 	D.setup = st.s
 	local pr = {}
 	for a = 1, #names[1] do pr[#pr + 1] = a .. '>' .. tostring(st.s.pairs[a]) end
-	log(string.format('setup chosen: teams %s, matchups %s, lineup %s, pairs %s', st.s.fill and 'fill' or 'as picked',
-		st.s.match, st.s.lineup, table.concat(pr, ' ')))
+	log(string.format('setup chosen: battle %s, teams %s, matchups %s, lineup %s, pairs %s', st.s.battle or 'live',
+		st.s.fill and 'fill' or 'as picked', st.s.match, st.s.lineup, table.concat(pr, ' ')))
 	flush()
 	return st.s
 end

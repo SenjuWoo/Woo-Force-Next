@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-This is BETA software. Only the latest release (currently 0.10.0-beta.3) is looked at.
+This is BETA software. Only the latest release (currently 0.11.0-beta.1) is looked at.
 
 ## Reporting a vulnerability
 
