@@ -11,7 +11,7 @@ Rules are labelled in docs/CLASH.md as "extracted" (read from the reference game
 artifacts/limbus-study/FINDINGS.md) or "designed" (ours).
 ]]
 
-local R = {VERSION = '0.3.0'}
+local R = {VERSION = '0.4.0'}
 
 local floor, min, max, abs = math.floor, math.min, math.max, math.abs
 local function clamp(v, a, b) return v < a and a or (v > b and b or v) end
@@ -389,7 +389,7 @@ function R.newUnit(info)
 	local persona = R.PERSONA[prof.persona] and prof.persona or 'brawler'
 	local lore = type(prof.lore) == 'table' and prof.lore or {}
 	local u = {
-		pn = info.pn, side = info.side, name = info.name or prof.display or prof.name or ('P' .. tostring(info.pn)),
+		pn = info.pn, side = info.side, slot = tonumber(info.slot), faced = {}, name = info.name or prof.display or prof.name or ('P' .. tostring(info.pn)),
 		tier = tier, persona = persona, P = R.PERSONA[persona], T = R.TIER[tier],
 		series = type(prof.series) == 'string' and prof.series or nil,
 		key = type(lore.key) == 'string' and lore.key or nil,
@@ -505,11 +505,25 @@ end
 
 -- ------------------------------------------------------------------ the fight state
 -- units: list from R.newUnit. Returns the state the director keeps for the whole round.
-function R.newFight(units, seed)
-	local S = {units = units, byPn = {}, turn = 0, rng = R.rng(seed or 1), sides = {[1] = {}, [2] = {}}, log = {}}
+function R.newFight(units, seed, setup)
+	local S = {units = units, byPn = {}, turn = 0, rng = R.rng(seed or 1), sides = {[1] = {}, [2] = {}}, log = {},
+		setup = R.setupDefaults(setup), aimed = {}}
 	for _, u in ipairs(units) do
 		S.byPn[u.pn] = u
 		table.insert(S.sides[u.side], u)
+		u.faced = u.faced or {}
+	end
+	-- a unit without a pick slot takes its place in the side's list (slots order the lineup and the pairs)
+	for side = 1, 2 do
+		local used = {}
+		for _, u in ipairs(S.sides[side]) do if u.slot then used[u.slot] = true end end
+		local k = 0
+		for _, u in ipairs(S.sides[side]) do
+			if not u.slot then
+				repeat k = k + 1 until not used[k]
+				u.slot, used[k] = k, true
+			end
+		end
 	end
 	S.banners = {[1] = R.resonance(S.sides[1]), [2] = R.resonance(S.sides[2])}
 	S.teamSize = max(#S.sides[1], #S.sides[2])
@@ -589,18 +603,69 @@ function R.newTurn(S)
 	S.order = order
 	-- targets are committed at the turn start (designed: the turn shot shows who faces whom); a fighter whose
 	-- target falls before it acts picks again
+	S.aimed = {}
 	for _, u in ipairs(order) do
 		local t = R.pickTarget(S, u)
 		u.target = t and t.pn or nil
+		if t then S.aimed[t.pn] = (S.aimed[t.pn] or 0) + 1 end
 	end
 	if S.turn == S.sdTurn then table.insert(notes, {t = 'suddendeath'}) end
 	return order, notes
 end
 
--- Target choice: a canon rival if one is standing (80%), else by persona aim.
+-- Target choice follows the match setup's matchups (designed; the viewer picks them on the setup screen):
+--   mixup   a fresh foe: someone this fighter has faced least, not last turn's foe, not already swarmed;
+--           a canon rival is a little more likely
+--   rotate  the lineups shift one place every turn (slot i of side 1 meets slot i + turn - 1 of side 2)
+--   pairs   the viewer's pairs (side 1 slot -> side 2 slot); a fighter whose foe is down mixes it up
+--   style   each fighter by its own style: a canon rival 80% of the time, else its persona's aim
+local function bySlot(S, side)
+	local out = {}
+	for _, e in ipairs(S.sides[side]) do if not e.dead then out[#out + 1] = e end end
+	table.sort(out, function(a, b) return a.slot < b.slot end)
+	return out
+end
+local function mixTarget(S, u, es)
+	local best, bestV
+	for _, e in ipairs(es) do
+		local v = -(u.faced[e.pn] or 0) - (u.lastFoe == e.pn and 1.5 or 0) - 0.8 * (S.aimed[e.pn] or 0)
+			+ (R.rivals(u, e) and 0.5 or 0) + S.rng:next() * 1.2
+		if not bestV or v > bestV then best, bestV = e, v end
+	end
+	return best
+end
+local function rotateTarget(S, u, es)
+	local mine = bySlot(S, u.side)
+	local i = 1
+	for k, e in ipairs(mine) do if e == u then i = k break end end
+	local off = S.turn - 1
+	local k = u.side == 1 and (i - 1 + off) or (i - 1 - off)
+	return es[k % #es + 1]
+end
+local function pairTarget(S, u, es)
+	local want
+	if u.side == 1 then
+		want = S.setup.pairs[u.slot]
+	else
+		for a, b in pairs(S.setup.pairs) do
+			if b == u.slot and (not want or a < want) then want = a end
+		end
+	end
+	if want then
+		for _, e in ipairs(es) do if e.slot == want then return e end end
+	end
+	return mixTarget(S, u, es)
+end
 function R.pickTarget(S, u)
 	local es = enemies(S, u)
 	if #es == 0 then return nil end
+	local mode = S.setup and S.setup.match or 'style'
+	if mode == 'mixup' then return mixTarget(S, u, es) end
+	if mode == 'rotate' then
+		local sorted = bySlot(S, 3 - u.side)
+		return rotateTarget(S, u, sorted)
+	end
+	if mode == 'pairs' then return pairTarget(S, u, es) end
 	local rivals = {}
 	for _, e in ipairs(es) do if R.rivals(u, e) then table.insert(rivals, e) end end
 	if #rivals > 0 and S.rng:chance(0.8) then return S.rng:pick(rivals) end
@@ -650,8 +715,12 @@ function R.nextAction(S)
 			local t = u.target and S.byPn[u.target]
 			if not t or t.dead then t = R.pickTarget(S, u) end
 			if not t then return nil end
+			u.faced[t.pn] = (u.faced[t.pn] or 0) + 1
+			u.lastFoe = t.pn
 			if not t.acted and canAct(S, t) then
 				t.acted = true
+				t.faced[u.pn] = (t.faced[u.pn] or 0) + 1
+				t.lastFoe = u.pn
 				return {kind = 'clash', a = u.pn, b = t.pn}
 			end
 			return {kind = 'onesided', a = u.pn, b = t.pn}
@@ -866,9 +935,14 @@ function R.formation(S, side)
 	for _, u in ipairs(S.sides[side]) do if not u.dead then list[#list + 1] = u end end
 	local n = #list
 	if n == 0 then return out end
-	local fr = {}
-	for _, u in ipairs(list) do fr[u] = R.frontness(S, u) end
-	table.sort(list, function(a, b) if fr[a] ~= fr[b] then return fr[a] > fr[b] end return a.pn < b.pn end)
+	if S.setup and S.setup.lineup == 'order' then
+		-- the viewer's lineup: first pick nearest the centre, in pick order, whatever the fight does
+		table.sort(list, function(a, b) return (a.slot or a.pn) < (b.slot or b.pn) end)
+	else
+		local fr = {}
+		for _, u in ipairs(list) do fr[u] = R.frontness(S, u) end
+		table.sort(list, function(a, b) if fr[a] ~= fr[b] then return fr[a] > fr[b] end return a.pn < b.pn end)
+	end
 	local F = R.FORM
 	local lead = clamp((avgMorale(S, side) - avgMorale(S, 3 - side)) / 30, -1, 1)
 	local front = max(F.frontMin, (n == 1 and F.solo or F.front) - lead * F.push)
@@ -879,6 +953,104 @@ function R.formation(S, side)
 		out[u.pn] = {d = front + gap * (k - 1), rank = k <= nFront and 1 or 2, slot = k}
 	end
 	return out
+end
+
+-- ------------------------------------------------------------------ match setup (the viewer orchestrates)
+-- CLASH WATCH PICK ends on a setup screen: whether short sides are filled, how fighters choose their foes,
+-- how each side lines up, and (for SET PAIRS) who faces who. Pairs are by pick slot: side 1 slot -> side 2 slot.
+R.MATCHUPS = {'mixup', 'rotate', 'pairs', 'style'}
+R.MATCHUP_NAME = {mixup = 'MIX-UP', rotate = 'ROTATE', pairs = 'SET PAIRS', style = 'BY STYLE'}
+R.MATCHUP_HINT = {mixup = 'a fresh foe every turn', rotate = 'the pairs shift one place every turn',
+	pairs = 'you set who faces who', style = 'each fighter picks by its own style and its rivals'}
+R.LINEUPS = {'role', 'order'}
+R.LINEUP_NAME = {role = 'BY ROLE', order = 'AS PICKED'}
+R.LINEUP_HINT = {role = 'close-range fighters in front, the hurt fall back', order = 'first pick at the front, in pick order'}
+
+function R.setupDefaults(s)
+	s = type(s) == 'table' and s or {}
+	local out = {match = s.match, lineup = s.lineup, fill = s.fill == true, pairs = {}}
+	if not has(R.MATCHUPS, out.match) then out.match = 'mixup' end
+	if not has(R.LINEUPS, out.lineup) then out.lineup = 'role' end
+	if type(s.pairs) == 'table' then
+		for a, b in pairs(s.pairs) do
+			a, b = tonumber(a), tonumber(b)
+			if a and b then out.pairs[a] = b end
+		end
+	end
+	return out
+end
+
+-- names = {{side 1 names in pick order}, {side 2 names}}; prev = the last setup (kept for the session)
+function R.setupScreen(names, prev)
+	local st = {names = names, s = R.setupDefaults(prev), cur = 1}
+	local n1, n2 = #names[1], max(1, #names[2])
+	for i = 1, #names[1] do
+		local b = st.s.pairs[i]
+		if not b or b < 1 or b > n2 then st.s.pairs[i] = (i - 1) % n2 + 1 end
+	end
+	for k in pairs(st.s.pairs) do if k > n1 then st.s.pairs[k] = nil end end
+	R.setupRows(st)
+	return st
+end
+
+function R.setupRows(st)
+	local rows = {{id = 'fill'}}
+	local duel = #st.names[1] <= 1 and #st.names[2] <= 1 and not st.s.fill
+	if not duel then
+		rows[#rows + 1] = {id = 'match'}
+		rows[#rows + 1] = {id = 'lineup'}
+		if st.s.match == 'pairs' then
+			for i = 1, #st.names[1] do rows[#rows + 1] = {id = 'pair', i = i} end
+		end
+	end
+	rows[#rows + 1] = {id = 'start'}
+	st.rows = rows
+	st.cur = clamp(st.cur or 1, 1, #rows)
+end
+
+local function cycle(list, v, d)
+	local i = 1
+	for k, x in ipairs(list) do if x == v then i = k end end
+	return list[(i - 1 + d) % #list + 1]
+end
+
+-- act: 'up', 'down', 'left', 'right', 'ok', 'back'. Returns true when the screen is done (START, or back:
+-- start with the setup as it stands).
+function R.setupInput(st, act)
+	local row = st.rows[st.cur]
+	if act == 'up' then
+		st.cur = (st.cur - 2) % #st.rows + 1
+	elseif act == 'down' then
+		st.cur = st.cur % #st.rows + 1
+	elseif act == 'back' or (act == 'ok' and row.id == 'start') then
+		st.done = true
+	elseif act == 'left' or act == 'right' or act == 'ok' then
+		local d = act == 'left' and -1 or 1
+		if row.id == 'fill' then
+			st.s.fill = not st.s.fill
+		elseif row.id == 'match' then
+			st.s.match = cycle(R.MATCHUPS, st.s.match, d)
+		elseif row.id == 'lineup' then
+			st.s.lineup = cycle(R.LINEUPS, st.s.lineup, d)
+		elseif row.id == 'pair' then
+			local n2 = max(1, #st.names[2])
+			st.s.pairs[row.i] = ((st.s.pairs[row.i] or 1) - 1 + d) % n2 + 1
+		end
+		R.setupRows(st)
+		for k, r in ipairs(st.rows) do if r.id == row.id and r.i == row.i then st.cur = k end end
+	end
+	return st.done == true
+end
+
+-- label and value text of one row
+function R.setupText(st, row)
+	local s = st.s
+	if row.id == 'fill' then return 'TEAMS', s.fill and 'FILL TO 6' or 'AS PICKED',
+		s.fill and 'short sides get lore teammates' or 'exactly the fighters you picked' end
+	if row.id == 'match' then return 'MATCHUPS', R.MATCHUP_NAME[s.match], R.MATCHUP_HINT[s.match] end
+	if row.id == 'lineup' then return 'LINEUP', R.LINEUP_NAME[s.lineup], R.LINEUP_HINT[s.lineup] end
+	if row.id == 'pair' then return st.names[1][row.i] or '?', st.names[2][s.pairs[row.i] or 1] or '?', nil end
+	return 'START', nil, nil
 end
 
 -- Headless round: used by the tests and the balance check. Returns winner side, turns, scenes, beats.

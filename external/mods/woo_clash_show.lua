@@ -380,7 +380,7 @@ end
 V.menuTile = {x1 = 30, y1 = 500, x2 = 257, y2 = 595}
 V.CARD = {
 	auto = {'6 VS 6  -  lore teams picked for you', 'canon sets  -  follow-ups  -  rivals'},
-	pick = {'PICK YOUR TEAMS', 'short sides filled with lore matches'},
+	pick = {'PICK YOUR TEAMS  -  up to 6 a side', 'then set matchups, lineup and pairs'},
 }
 function V.menuCard(now, variant)
 	V.init()
@@ -396,6 +396,54 @@ function V.menuCard(now, variant)
 	V.shadow('mcTitle', 36, 'CLASH WATCH', cx, T.y1 + 48, V.COL.gold, 255 * pulse, 1, 0)
 	V.text('mcSub1', 15, lines[1], cx, T.y1 + 70, V.COL.white, 235, 1, 0)
 	V.text('mcSub2', 15, lines[2], cx, T.y1 + 87, V.COL.white, 235, 1, 0)
+end
+
+-- CLASH WATCH PICK's setup screen (the model and its rows live in the rules: R.setupScreen)
+function V.setupDraw(st, R, now)
+	local C = V.COL
+	V.rect('suBg', 0, 0, 1280, 720, C.dark, 255)
+	V.rect('suTop', 200, 64, 1080, 67, C.gold, 255)
+	V.shadow('suTitle', 46, 'CLASH WATCH SETUP', 640, 54, C.gold, 255, 1, 0)
+	local function roster(side)
+		local s = table.concat(st.names[side], '  /  ')
+		if #s > 96 then s = s:sub(1, 95) .. '.' end
+		return s ~= '' and s or '-'
+	end
+	V.text('suS1', 18, roster(1), 640, 98, C[1], 255, 1, 0)
+	V.text('suVs', 16, 'VS', 640, 120, C.white, 200, 1, 0)
+	V.text('suS2', 18, roster(2), 640, 142, C[2], 255, 1, 0)
+	local y0, step = 200, 40
+	local pairsShown, gap = false, 0
+	for i, row in ipairs(st.rows) do
+		if row.id == 'pair' and not pairsShown then gap = 30 end
+		local y = y0 + (i - 1) * step + gap + (row.id == 'start' and 18 or 0)
+		local on = i == st.cur
+		local label, value = R.setupText(st, row)
+		if on then
+			local pulse = 0.75 + 0.25 * math.sin(now / 8)
+			V.rect('suCur', 240, y - 30, 1040, y + 8, C.gold, floor(70 * pulse))
+			V.rect('suCurL', 240, y - 30, 244, y + 8, C.gold, 255)
+		end
+		local col = on and C.gold or C.white
+		if row.id == 'pair' then
+			if not pairsShown then
+				V.text('suPairs', 16, 'WHO FACES WHO', 640, y - 36, C.grey, 230, 1, 0)
+				pairsShown = true
+			end
+			V.text('suPL' .. i, 26, label, 600, y, C[1], 255, 1, -1)
+			V.text('suPV' .. i, 16, 'VS', 640, y - 4, C.white, 200, 1, 0)
+			V.text('suPR' .. i, 26, (on and '< ' or '') .. value .. (on and ' >' or ''), 680, y, on and C.gold or C[2], 255, 1, 1)
+		elseif row.id == 'start' then
+			V.shadow('suStart', 36, 'START', 640, y + 4, on and C.gold or C.white, 255, 1, 0)
+		else
+			V.text('suL' .. i, 26, label, 280, y, col, 255, 1, 1)
+			V.text('suV' .. i, 26, (on and '<  ' or '') .. value .. (on and '  >' or ''), 1000, y, col, 255, 1, -1)
+		end
+	end
+	local _, _, hint = R.setupText(st, st.rows[st.cur])
+	if st.rows[st.cur].id == 'pair' then hint = 'fighters left without a pair mix it up' end
+	if hint then V.text('suHint', 18, hint, 640, 648, C.cyan, 235, 1, 0) end
+	V.text('suKeys', 15, 'UP / DOWN  choose     LEFT / RIGHT  change     CONFIRM  on START     BACK  start as set', 640, 690, C.grey, 220, 1, 0)
 end
 
 function V.draw(now)

@@ -1,6 +1,6 @@
 """Clash Watch engine check: real matches through run_match.py, judged from the brain log.
 
-usage: python woo/tools/clash_check.py --quick | --teams | --fault | --menu | --menu-flow | --menu-full
+usage: python woo/tools/clash_check.py --quick | --teams | --fault | --menu | --menu-flow | --pick-flow | --menu-full
                                       [--shots] [--json] [--jobs 2] [--seed 3]
        python woo/tools/clash_check.py --show [--size 6] [--seed N]
 
@@ -16,6 +16,9 @@ usage: python woo/tools/clash_check.py --quick | --teams | --fault | --menu | --
          CLASH WATCH 6V6, CLASH WATCH PICK and WATCH selected; checks each arms the director (or does not).
          --menu-full does the same with the whole roster (slow boot).
 --menu-flow  picks CLASH WATCH 6V6 the way the menu loop does and plays the launched 6v6 to its result.
+--pick-flow  arms CLASH WATCH PICK, hands launchFight the select screen's result (2 vs 2), plays a scripted
+         setup screen (SET PAIRS 1>2 2>1, lineup AS PICKED) and plays the fight out: exactly 2v2, the pairs
+         hold on every turn while all four stand, setup screen frames in the contact sheet.
 --shots  team and fault runs save frames at the scene moments; one contact sheet per run goes to
          artifacts/clash/<run>.jpg (about 1920 px wide).
 --show   one seeded lore-team fight in a normal window with sound at normal speed (run_match --visible);
@@ -269,7 +272,13 @@ MENU_LUA = r"""-- clash_check.py menu harness. Points the main menu cursor at CL
 -- in turn and shoots each, then dispatches each item the way the menu loop does and reports whether the
 -- director was armed. FLOW = true instead launches CLASH WATCH 6V6 and plays it to the result.
 local FLOW = __FLOW__
+local PICK = __PICK__
 if FLOW then WOO_CLASH_SHOTS = 40 end
+if PICK then
+	-- the setup screen: MATCHUPS to SET PAIRS, LINEUP to AS PICKED, pair 1 to foe 2, pair 2 to foe 1, START
+	WOO_CLASH_SETUP_KEYS = {'down', 'right', 'right', 'down', 'right', 'down', 'right', 'down', 'right', 'down', 'ok'}
+	WOO_CLASH_SETUP_SHOTS = {4, 28, 60, 86}
+end
 local want, n = {'clashwatch', 'clashpick', 'watch'}, 0
 local calc = main.f_menuCommonCalc
 local function find(t, key) for i, v in ipairs(t) do if v.itemname == key then return i end end end
@@ -308,18 +317,36 @@ local function flow(t)
 	f()
 	print('CLASHCHECK flow done winner=' .. tostring(getWinnerTeam()))
 end
+local function pickFlow(t)
+	local pi = find(t, 'clashpick')
+	stubInput()
+	main.f_default()
+	main.t_itemname.clashpick(t, pi)
+	print('CLASHCHECK pick armed numTurns=' .. tostring(main.numTurns and main.numTurns[2]))
+	io.stdout:flush()
+	start.f_selectReset(true)
+	main.t_availableChars = main.f_tableCopy(start.f_getOrderChars())
+	main.f_saveBaseRemapInput()
+	main.t_baseRemapInput = main.t_baseRemapInput or {}
+	-- what Watch mode's select screen leaves behind for a 2 vs 2 SIMUL pick; launchFight runs the hooks
+	launchFight{p1char = {'chars_fix/Naruto/Naruto.def', 'chars_fix/Luffy/Luffy.def'},
+		p2char = {'chars_fix/Itachi/Itachi.def', 'chars_fix/Pain NZC/Pain NZC.def'},
+		p1numchars = 2, p2numchars = 2, p1teammode = 'simul', p2teammode = 'simul',
+		stage = 'stages/Amegakure 1.0.def', vsscreen = false, victoryscreen = false, continue = false}
+	print('CLASHCHECK flow done winner=' .. tostring(getWinnerTeam()))
+end
 main.f_menuCommonCalc = function(t, item, cursorPosY, moveTxt, sec, cursor)
 	n = n + 1
 	if n == 1 then print('CLASHCHECK menu loop entered') end
 	local a, b, c = calc(t, item, cursorPosY, moveTxt, sec, cursor)
-	local w = FLOW and 'clashwatch' or want[math.min(3, math.floor((n - 1) / 40) + 1)]
+	local w = PICK and 'clashpick' or (FLOW and 'clashwatch' or want[math.min(3, math.floor((n - 1) / 40) + 1)])
 	for i, v in ipairs(t) do
 		if v.itemname == w then c = i a = math.min(i, sec.menu.window.visibleitems) break end
 	end
 	if FLOW then
 		if n == 30 then screenshot() end
 		if n > 40 then
-			local ok, e = pcall(flow, t)
+			local ok, e = pcall(PICK and pickFlow or flow, t)
 			if not ok then print('CLASHCHECK flow error: ' .. tostring(e)) end
 			os.exit()
 		end
@@ -336,7 +363,7 @@ end
 """
 
 
-def run_menu(timeout, full=False, flow=False):
+def run_menu(timeout, full=False, flow=False, pick=False):
     """Screenshot the main menu entries under the player's motif and check what each one arms.
 
     Default: a byte-for-byte copy of the motif folder with a small select.def (boots in seconds; the
@@ -347,12 +374,14 @@ def run_menu(timeout, full=False, flow=False):
     import shutil
 
     import winpark
-    box = ROOT / "woo" / "test" / ("clash-menu-full" if full else ("clash-menu-flow" if flow else "clash-menu"))
+    flow = flow or pick
+    box = ROOT / "woo" / "test" / ("clash-menu-full" if full else ("clash-pick-flow" if pick else ("clash-menu-flow" if flow else "clash-menu")))
     shots = box / "shots"
     shots.mkdir(parents=True, exist_ok=True)
     for p in shots.glob("*.png"):
         p.unlink()
-    (box / "menu.lua").write_text(MENU_LUA.replace("__FLOW__", "true" if flow else "false"), encoding="utf-8")
+    (box / "menu.lua").write_text(MENU_LUA.replace("__FLOW__", "true" if flow else "false")
+                                  .replace("__PICK__", "true" if pick else "false"), encoding="utf-8")
     rel = box.relative_to(ROOT).as_posix()
     cfg = (ROOT / "save" / "config.ini").read_text(encoding="utf-8")
     sets = [("GameWidth", "1920"), ("GameHeight", "1080"), ("Fullscreen", "0"), ("Framerate", "60"),
@@ -364,8 +393,11 @@ def run_menu(timeout, full=False, flow=False):
         if copy.exists():
             shutil.rmtree(copy)
         shutil.copytree(motif_src.parent, copy)
-        (copy / "select.def").write_text("[Characters]\r\nchars_fix/Naruto/Naruto.def\r\nchars_fix/Luffy/Luffy.def\r\n"
-                                         "\r\n[ExtraStages]\r\nstages/Amegakure 1.0.def\r\n\r\n[Options]\r\n", encoding="utf-8")
+        chars = ["chars_fix/Naruto/Naruto.def", "chars_fix/Luffy/Luffy.def"]
+        if pick:
+            chars += ["chars_fix/Itachi/Itachi.def", "chars_fix/Pain NZC/Pain NZC.def"]
+        (copy / "select.def").write_text("[Characters]\r\n" + "".join(c + "\r\n" for c in chars)
+                                         + "\r\n[ExtraStages]\r\nstages/Amegakure 1.0.def\r\n\r\n[Options]\r\n", encoding="utf-8")
         sets.append(("Motif", f"{rel}/motif/{motif_src.name}"))
     for key, val in sets:
         cfg = re.sub(rf"(?m)^{key}\s*=.*$", lambda _, k=key, v=val: f"{k} = {v}", cfg)
@@ -396,7 +428,7 @@ def run_menu(timeout, full=False, flow=False):
     added = "menu entry true" in log
     stdout = (box / "stdout.txt").read_text(encoding="utf-8", errors="replace") if (box / "stdout.txt").exists() else ""
     entered = "CLASHCHECK menu loop entered" in stdout
-    name = "menu-full" if full else ("menu-flow" if flow else "menu")
+    name = "menu-full" if full else ("pick-flow" if pick else ("menu-flow" if flow else "menu"))
     r = {"name": name, "motif": motif_src.relative_to(ROOT).as_posix(), "boot_s": round(time.time() - t0, 1),
          "timed_out": timed_out, "menu_entry_logged": added, "failures": []}
     fail = r["failures"].append
@@ -419,6 +451,8 @@ def run_menu(timeout, full=False, flow=False):
         r["release"] = rel_line[-1].split(" CLASH ", 1)[1][:200] if rel_line else None
         if bad:
             fail("flow error: " + bad.group(1)[:300])
+        if pick:
+            return pick_verdict(r, fail, clash, launch, rel_line, shots, log)
         if not launch or "menu lore" not in launch[-1]:
             fail("CLASH WATCH 6V6 did not launch lore teams")
         if not any(" fighters 12 (6v6) " in ln for ln in clash):
@@ -442,6 +476,46 @@ def run_menu(timeout, full=False, flow=False):
         fail("the CLASH WATCH entries did not arm the director as expected (or WATCH did): "
              + (armed.group(0) if armed else "no CLASHCHECK report"))
     r["sheet"] = contact_sheet(shots, "menu", log)
+    return r
+
+
+def pick_verdict(r, fail, clash, launch, rel_line, shots, log):
+    """CLASH WATCH PICK: the 2 vs 2 picked stays 2 vs 2, the scripted setup is applied and the pairs hold."""
+    chosen = [ln for ln in clash if " CLASH setup chosen: " in ln]
+    r["setup"] = chosen[-1].split(" CLASH ", 1)[1][:200] if chosen else None
+    if not chosen or "teams as picked, matchups pairs, lineup order, pairs 1>2 2>1" not in chosen[-1]:
+        fail("the scripted setup screen did not produce SET PAIRS 1>2 2>1 with the lineup as picked: " + str(r["setup"]))
+    if not launch or " pick 2v2 " not in launch[-1]:
+        fail("CLASH WATCH PICK did not field exactly the 2 vs 2 picked: " + str(r["launch"]))
+    if not any(" fighters 4 (2v2) " in ln for ln in clash):
+        fail("the fight did not hold 4 fighters (2v2)")
+    if not any(" CLASH setup: matchups pairs, lineup order" in ln for ln in clash):
+        fail("the fight did not run with the chosen setup")
+    # P1 (side 1 slot 1) faces P4 (side 2 slot 2), P3 (slot 2) faces P2 (slot 1), while all four stand
+    want = {"P1": "P4", "P3": "P2", "P4": "P1", "P2": "P3"}
+    checked, broken = 0, []
+    for ln in clash:
+        m = re.search(r" CLASH turn (\d+) .* targets (.*)$", ln)
+        if not m:
+            continue
+        got = dict(x.split(">") for x in m.group(2).split())
+        if set(got) != set(want):
+            break  # someone is down: from here the pairs fall back to a mix-up
+        checked += 1
+        if got != want:
+            broken.append(f"turn {m.group(1)}: {m.group(2)}")
+    r["pair_turns_checked"] = checked
+    if checked == 0:
+        fail("no turn with all four standing was logged")
+    if broken:
+        fail("the set pairs did not hold: " + "; ".join(broken[:3]))
+    if not rel_line or "round over" not in rel_line[-1]:
+        fail("the director did not hold the fight to the round's end")
+    if any(" CLASH ERROR " in ln for ln in clash):
+        fail("director error: " + next(ln for ln in clash if " CLASH ERROR " in ln)[20:300])
+    if r["winner_side"] not in (1, 2):
+        fail(f"no winner from the pick launch ({r['winner_side']!r})")
+    r["sheet"] = contact_sheet(shots, "pick-flow-2v2", log)
     return r
 
 
@@ -474,6 +548,7 @@ def main():
     ap.add_argument("--menu", action="store_true")
     ap.add_argument("--menu-full", action="store_true", help="--menu with the whole roster loaded (slow boot)")
     ap.add_argument("--menu-flow", action="store_true", help="launch CLASH WATCH 6V6 from the menu and play it out")
+    ap.add_argument("--pick-flow", action="store_true", help="CLASH WATCH PICK 2v2 with a scripted setup screen, played out")
     ap.add_argument("--fault", action="store_true", help="6v6 with a fighter held down and an injected error")
     ap.add_argument("--shots", action="store_true", help="frames and a contact sheet per team/fault run")
     ap.add_argument("--show", action="store_true", help="watch one seeded lore-team fight (window and sound)")
@@ -488,8 +563,8 @@ def main():
     BOX.mkdir(parents=True, exist_ok=True)
     if a.show:
         sys.exit(show(max(1, min(6, a.size)), a.seed, max(1, a.rounds), a.framerate))
-    if not (a.quick or a.teams or a.fault or a.menu or a.menu_full or a.menu_flow):
-        ap.error("pick --quick, --teams, --fault, --menu, --menu-flow, --menu-full or --show")
+    if not (a.quick or a.teams or a.fault or a.menu or a.menu_full or a.menu_flow or a.pick_flow):
+        ap.error("pick --quick, --teams, --fault, --menu, --menu-flow, --pick-flow, --menu-full or --show")
     cases = (QUICK if a.quick else []) + (TEAMS if a.teams else []) + ([FAULT] if a.fault else [])
     if a.shots:
         cases = [dict(c, shots=40) if (c.get("teams") or c.get("tmode")) else c for c in cases]
@@ -516,8 +591,11 @@ def main():
         for want in TEAM_EXPECT:
             if want not in seen:
                 results.append({"name": "teams-total", "failures": [f"no '{want}' in any team match"]})
-    for full, flow in [(f, fl) for f, fl, on in ((False, False, a.menu), (True, False, a.menu_full), (False, True, a.menu_flow)) if on]:
-        r = run_menu(max(a.timeout, 1500) if (full or flow) else min(a.timeout, 300), full, flow)
+    menus = ((False, False, False, a.menu), (True, False, False, a.menu_full), (False, True, False, a.menu_flow),
+             (False, False, True, a.pick_flow))
+    for full, flow, pick in [(f, fl, pk) for f, fl, pk, on in menus if on]:
+        r = run_menu(max(a.timeout, 1500) if (full or flow or pick) else min(a.timeout, 300), full, flow, pick)
+        flow = flow or pick
         results.append(r)
         if not a.json:
             extra = (f", winner {r.get('winner_side')}, {r.get('release')}" if flow else "")

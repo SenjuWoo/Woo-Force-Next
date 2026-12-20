@@ -20,7 +20,7 @@ Fails open: any error logs " CLASH ERROR ", hands every fighter back and the rou
 watch fight. Every scene has a tick budget; a stuck scene is cut and the ledger result still stands.
 ]]
 
-local VERSION = '0.3.0'
+local VERSION = '0.4.0'
 
 local function req(name, path)
 	local ok, m = pcall(require, name)
@@ -214,8 +214,9 @@ local function buildFighters()
 	local left = attachedDefs()
 	for pn = 1, 12 do
 		if player(pn) and not isHelper() then
-			local def, side, attached
+			local def, side, attached, slot
 			if pn <= 8 then
+				slot = type(D.plan) == 'table' and type(D.plan.slot) == 'table' and D.plan.slot[pn] or nil
 				if standby() then return nil, 'tag team standby fighter present' end
 				def = getCharFileName(getSelectNo()):gsub('\\', '/')
 				local at = def:lower():find('chars[^/]*/')
@@ -224,7 +225,7 @@ local function buildFighters()
 			else
 				-- an attached character the launch did not ask for (a stage's own) is left alone
 				local a = claimAttached(left)
-				if a then def, side, attached = a.def, a.side, true end
+				if a then def, side, attached, slot = a.def, a.side, true, a.slot end
 			end
 			if def then
 			local prof = loadProfile(def)
@@ -239,7 +240,7 @@ local function buildFighters()
 					prof = merged
 				end
 			end
-			local e = {pn = pn, side = side, def = def, prof = prof, name = displayName(), attached = attached,
+			local e = {pn = pn, side = side, def = def, prof = prof, name = displayName(), attached = attached, slot = slot,
 				lifeMax = lifeMax(), powerMax = powerMax(), lc = localCoordX(), alive = true}
 			e.scale = e.lc / 320
 			if e.scale <= 0 then e.scale = 1 end
@@ -308,7 +309,7 @@ local function take()
 		if e.ai0 <= 0 then e.ai0 = 8 end -- the brain pilots at 0; anyone watched is AI-controlled
 		D.E[e.pn] = e
 		table.insert(D.order, e.pn)
-		local u = R.newUnit({pn = e.pn, side = e.side, prof = e.prof, name = e.name, power = power(), powerMax = e.powerMax})
+		local u = R.newUnit({pn = e.pn, side = e.side, slot = e.slot, prof = e.prof, name = e.name, power = power(), powerMax = e.powerMax})
 		e.u = u
 		table.insert(units, u)
 		for _, k in ipairs(MAPS) do mapSet(k, 0) end
@@ -321,7 +322,8 @@ local function take()
 	end
 	D.seed = seedFor()
 	local fightSeed = D.seed + matchNo() * 1000 + roundNo() * 17
-	D.S = R.newFight(units, fightSeed)
+	D.S = R.newFight(units, fightSeed, D.currentSetup())
+	log(string.format('setup: matchups %s, lineup %s', D.S.setup.match, D.S.setup.lineup))
 	for _, e in ipairs(list) do e.disp = e.u.hp end
 	D.owned = true
 	D.t, D.scenes, D.watchdogs, D.killQ, D.co = 0, 0, 0, {}, nil
@@ -1817,19 +1819,21 @@ end
 -- Engine slots for the first 4 of a side, the plan for the rest (attached). selectNow: select them here
 -- (command line, menu launch); otherwise the select screen's loader selects start.p[side].t_selected.
 local function applyTeams(teams, selectNow)
-	local plan = {attached = {}, size = {0, 0}}
+	-- slot: the fighter's place in its side's list (pick order), which orders the lineup and the set pairs
+	local plan = {attached = {}, size = {0, 0}, slot = {}}
 	for side = 1, 2 do
 		local eng = {}
 		for _, m in ipairs(teams[side] or {}) do
 			m.ref = m.ref or charRef(m.def)
 			if m.ref and fileExists(m.def) and plan.size[side] < TEAM_MAX then
+				plan.size[side] = plan.size[side] + 1
+				m.slot = plan.size[side]
 				if #eng < ENGINE_SIDE then
 					eng[#eng + 1] = m
 				else
 					local nm, dn = defNames(m.def)
-					plan.attached[#plan.attached + 1] = {def = m.def, side = side, name = nm, disp = dn}
+					plan.attached[#plan.attached + 1] = {def = m.def, side = side, name = nm, disp = dn, slot = m.slot}
 				end
-				plan.size[side] = plan.size[side] + 1
 			end
 		end
 		local n = #eng
@@ -1841,6 +1845,7 @@ local function applyTeams(teams, selectNow)
 		setTeamMode(side, start.p[side].teamMode, n)
 		for i, m in ipairs(eng) do
 			local pn = start.f_getPlayerNo(side, i)
+			plan.slot[pn] = m.slot
 			local pal = m.pal or 1
 			if selectNow then selectChar(side, m.ref, pal) end
 			table.insert(start.p[side].t_selected, {ref = m.ref, pal = pal, pn = pn})
@@ -1981,7 +1986,83 @@ local function prepareCommandLine()
 	return launchTeams(teams, true, launchRng(), how)
 end
 
--- select screen (CLASH WATCH PICK): sides short of 6 are filled, 1 vs 1 stays a duel
+-- ------------------------------------------------------------------ match setup
+-- The viewer's setup (matchups, lineup, pairs, fill) lasts the session: CLASH WATCH PICK's setup screen sets
+-- it, CLASH WATCH 6V6 uses it too. Test aid: WOO_CLASH_SETUP = {match, lineup, fill, pairs} before any screen.
+function D.currentSetup()
+	return D.setup or R.setupDefaults(WOO_CLASH_SETUP)
+end
+
+local SETUP_KEYS = {up = {'U'}, down = {'D'}, left = {'L'}, right = {'R'}, ok = {'a', 'b', 'c', 'x', 'y', 'z', 's'}, back = {'m'}}
+local function setupName(m)
+	local nm, dn = defNames(m.def)
+	local s = tostring(dn or nm or (m.def or ''):match('([^/]+)%.def$') or '?'):upper()
+	if #s > 18 then s = s:sub(1, 17) .. '.' end
+	return s
+end
+local function setupSnd(which)
+	pcall(function()
+		local c = motif.option_info.cursor[which].snd
+		sndPlay(motif.Snd, c[1], c[2])
+	end)
+end
+-- The setup screen, between the select screen and the fight. Test aid: WOO_CLASH_SETUP_KEYS = a list of
+-- actions ('up', 'down', 'left', 'right', 'ok', 'back') played one every 8 frames, then 'back';
+-- WOO_CLASH_SETUP_SHOTS = frame numbers to screenshot.
+function D.runSetup(picked)
+	local names = {{}, {}}
+	for side = 1, 2 do
+		for i, m in ipairs(picked[side]) do names[side][i] = setupName(m) end
+	end
+	local st = R.setupScreen(names, D.currentSetup())
+	local script = type(WOO_CLASH_SETUP_KEYS) == 'table' and WOO_CLASH_SETUP_KEYS or nil
+	local shots = {}
+	for _, f in ipairs(type(WOO_CLASH_SETUP_SHOTS) == 'table' and WOO_CLASH_SETUP_SHOTS or {}) do shots[f] = true end
+	V.init()
+	resetKey()
+	esc(false)
+	local f, si = 0, 1
+	while not st.done do
+		f = f + 1
+		local act
+		if script then
+			if f % 8 == 0 then act = script[si] or 'back' si = si + 1 end
+		elseif f <= 12 then
+			-- a button still held from the select screen's last pick must not change the first row
+			resetKey()
+			esc(false)
+		elseif esc() then
+			esc(false)
+			act = 'back'
+		else
+			for _, k in ipairs({'up', 'down', 'left', 'right', 'ok', 'back'}) do
+				if getInput(-1, SETUP_KEYS[k]) then act = k break end
+			end
+		end
+		if act then
+			local row = st.rows[st.cur]
+			R.setupInput(st, act)
+			setupSnd(st.done and 'done' or 'move')
+			if script then log(string.format('setup key %s on %s', act, row.id)) end
+		end
+		clearColor(0, 0, 0)
+		V.setupDraw(st, R, f)
+		if shots[f] then screenshot() end
+		refresh()
+	end
+	resetKey()
+	esc(false)
+	D.setup = st.s
+	local pr = {}
+	for a = 1, #names[1] do pr[#pr + 1] = a .. '>' .. tostring(st.s.pairs[a]) end
+	log(string.format('setup chosen: teams %s, matchups %s, lineup %s, pairs %s', st.s.fill and 'fill' or 'as picked',
+		st.s.match, st.s.lineup, table.concat(pr, ' ')))
+	flush()
+	return st.s
+end
+
+-- select screen (CLASH WATCH PICK): exactly the fighters picked, then the setup screen; FILL TO 6 there
+-- fills short sides with lore matches; 1 vs 1 without fill stays a duel
 local function preparePick()
 	D.plan = nil
 	local picked = {{}, {}}
@@ -1991,10 +2072,15 @@ local function preparePick()
 			picked[side][#picked[side] + 1] = {def = def, ref = v.ref, pal = v.pal}
 		end
 	end
-	if #picked[1] <= 1 and #picked[2] <= 1 then log('pick: 1 vs 1 stays a duel') flush() return end
+	local ok, s = pcall(D.runSetup, picked)
+	if not ok then
+		log('setup screen failed (' .. tostring(s) .. '): the fight goes on with the last setup')
+		s = D.currentSetup()
+	end
+	if #picked[1] <= 1 and #picked[2] <= 1 and not s.fill then log('pick: 1 vs 1 stays a duel') flush() return end
 	local rng = launchRng()
-	local teams = fillTeams(picked, rng)
-	return launchTeams(teams, false, rng, 'pick')
+	if s.fill then return launchTeams(fillTeams(picked, rng), false, rng, 'pick filled') end
+	return launchTeams(picked, false, rng, 'pick')
 end
 
 -- The CLASH WATCH entry's own launch (main.f_randomtest is the template): two lore teams of 6 straight
@@ -2047,7 +2133,7 @@ end
 -- ------------------------------------------------------------------ main menu entries: CLASH WATCH
 -- Added at load, before main.f_start() builds the menu. The motif files stay untouched: the entries are
 -- appended to the parsed motif table after WATCH. CLASH WATCH launches two lore teams of 6 at once;
--- CLASH WATCH PICK is Watch mode's select screen plus the Clash Watch flag (short sides are filled).
+-- CLASH WATCH PICK is Watch mode's select screen plus the Clash Watch flag and the setup screen.
 local ENTRIES = {
 	{key = 'clashwatch', text = 'CLASH WATCH 6V6', card = 'auto'},
 	{key = 'clashpick', text = 'CLASH WATCH PICK', card = 'pick'},
@@ -2064,7 +2150,11 @@ local function addMenuEntry()
 	end
 	main.t_itemname.clashpick = function(t, item)
 		D.armed, D.pick = true, true
-		return main.t_itemname.watch(t, item)
+		local r = main.t_itemname.watch(t, item)
+		-- TURNS on the select screen picks up to 6 a side (the director fields fighters 5 and 6 as attached
+		-- characters); SIMUL stays at the engine's limit of 4
+		if type(main.numTurns) == 'table' then main.numTurns[2] = max(main.numTurns[2] or 4, TEAM_MAX) end
+		return r
 	end
 	hook.add('main.t_itemname', 'woo_clash', function(t, item)
 		local k = type(t) == 'table' and type(t[item]) == 'table' and t[item].itemname or nil

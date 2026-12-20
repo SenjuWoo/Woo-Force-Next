@@ -343,6 +343,107 @@ check('form.dead_left_out', F2[2] == nil)
 local solo = R.newFight({fUnit(1, 1, 'zoner'), fUnit(2, 2, 'zoner')}, 3)
 check('form.duel', R.formation(solo, 1)[1].d == R.FORM.solo)
 
+-- match setup: the viewer's matchups, lineup and pairs
+local function duo(setup, seed)
+	local us = {fUnit(1, 1, 'brawler'), fUnit(3, 1, 'brawler'), fUnit(2, 2, 'brawler'), fUnit(4, 2, 'brawler')}
+	return R.newFight(us, seed or 5, setup)
+end
+check('setup.default_mixup', duo().setup.match == 'mixup' and duo().setup.lineup == 'role' and not duo().setup.fill)
+check('setup.junk_normalised', R.setupDefaults({match = 'x', lineup = 7, fill = 'yes', pairs = {['1'] = '2'}}).pairs[1] == 2
+	and R.setupDefaults({match = 'x'}).match == 'mixup')
+check('setup.slots_follow_order', duo().byPn[3].slot == 2 and duo().byPn[4].slot == 2)
+-- rotate: turn 1 pairs slot i with slot i, turn 2 shifts by one, and both sides agree on the pairs
+do
+	local S = duo({match = 'rotate'})
+	R.newTurn(S)
+	local t1 = {S.byPn[1].target, S.byPn[3].target, S.byPn[2].target, S.byPn[4].target}
+	for _, u in ipairs(S.units) do u.acted = true end
+	R.newTurn(S)
+	local t2 = {S.byPn[1].target, S.byPn[3].target, S.byPn[2].target, S.byPn[4].target}
+	check('setup.rotate_turn1', t1[1] == 2 and t1[2] == 4 and t1[3] == 1 and t1[4] == 3, table.concat(t1, ' '))
+	check('setup.rotate_turn2', t2[1] == 4 and t2[2] == 2 and t2[3] == 3 and t2[4] == 1, table.concat(t2, ' '))
+end
+-- set pairs: slot 1 -> slot 2 and slot 2 -> slot 1 hold every turn; a fighter whose foe is down still fights
+do
+	local S = duo({match = 'pairs', pairs = {[1] = 2, [2] = 1}})
+	local held = true
+	for _ = 1, 5 do
+		R.newTurn(S)
+		if S.byPn[1].target ~= 4 or S.byPn[3].target ~= 2 or S.byPn[4].target ~= 1 or S.byPn[2].target ~= 3 then held = false end
+		for _, u in ipairs(S.units) do u.acted = true end
+	end
+	check('setup.pairs_hold', held)
+	S.byPn[4].dead = true
+	R.newTurn(S)
+	check('setup.pairs_fallback', S.byPn[1].target == 2, tostring(S.byPn[1].target))
+end
+-- mix-up: over six turns of a 2v2 every fighter meets both foes (no fixed 1v1s)
+do
+	local S = duo({match = 'mixup'}, 11)
+	for _ = 1, 6 do
+		R.newTurn(S)
+		while R.nextAction(S) do end
+	end
+	local all = true
+	for _, u in ipairs(S.units) do
+		local n = 0
+		for _ in pairs(u.faced) do n = n + 1 end
+		if n < 2 then all = false end
+	end
+	check('setup.mixup_varies', all)
+end
+-- by style keeps the old rival preference
+do
+	local a = R.newUnit({pn = 1, side = 1, prof = {lore = {key = 'a', rivals = {'b'}}}})
+	local b = R.newUnit({pn = 2, side = 2, prof = {lore = {key = 'b', rivals = {'a'}}}})
+	local c = R.newUnit({pn = 4, side = 2, prof = {}})
+	local hits = 0
+	for seed = 1, 40 do
+		local S = R.newFight({a, b, c}, seed, {match = 'style'})
+		if R.pickTarget(S, a) == b then hits = hits + 1 end
+	end
+	check('setup.style_rivals', hits >= 28, tostring(hits))
+end
+-- lineup as picked: places follow the pick slots, whatever the roles
+do
+	local us = {fUnit(1, 1, 'zoner'), fUnit(3, 1, 'rushdown'), fUnit(5, 1, 'tactician'), fUnit(2, 2, 'brawler')}
+	local S = R.newFight(us, 3, {lineup = 'order'})
+	local F = R.formation(S, 1)
+	check('setup.lineup_order', F[1].d < F[3].d and F[3].d < F[5].d, F[1].d .. ' ' .. F[3].d .. ' ' .. F[5].d)
+	local S2 = R.newFight(us, 3, {lineup = 'role'})
+	local F2 = R.formation(S2, 1)
+	check('setup.lineup_role', F2[3].d < F2[1].d)
+end
+-- the setup screen model
+do
+	local st = R.setupScreen({{'NARUTO', 'SAKURA'}, {'ITACHI', 'KISAME', 'PAIN'}})
+	local ids = {}
+	for _, r in ipairs(st.rows) do ids[#ids + 1] = r.id end
+	check('screen.rows', table.concat(ids, ',') == 'fill,match,lineup,start', table.concat(ids, ','))
+	R.setupInput(st, 'down')
+	R.setupInput(st, 'right') R.setupInput(st, 'right')
+	check('screen.pairs_mode', st.s.match == 'pairs' and #st.rows == 6, st.s.match .. ' ' .. #st.rows)
+	check('screen.cursor_kept', st.rows[st.cur].id == 'match')
+	R.setupInput(st, 'down') R.setupInput(st, 'down')
+	check('screen.on_pair_row', st.rows[st.cur].id == 'pair' and st.rows[st.cur].i == 1)
+	R.setupInput(st, 'right')
+	local _, v = R.setupText(st, st.rows[st.cur])
+	check('screen.pair_cycles', st.s.pairs[1] == 2 and v == 'KISAME', tostring(v))
+	R.setupInput(st, 'left') R.setupInput(st, 'left')
+	check('screen.pair_wraps', st.s.pairs[1] == 3, tostring(st.s.pairs[1]))
+	R.setupInput(st, 'up') R.setupInput(st, 'up') R.setupInput(st, 'up')
+	R.setupInput(st, 'ok')
+	check('screen.fill_toggle', st.s.fill == true)
+	check('screen.not_done', not st.done)
+	R.setupInput(st, 'up')
+	check('screen.wrap_to_start', st.rows[st.cur].id == 'start')
+	check('screen.start', R.setupInput(st, 'ok') == true)
+	local duel = R.setupScreen({{'A'}, {'B'}})
+	check('screen.duel_rows', #duel.rows == 2)
+	local keep = R.setupScreen({{'A', 'B'}, {'C'}}, {match = 'rotate', pairs = {[1] = 5, [4] = 1}})
+	check('screen.prev_kept', keep.s.match == 'rotate' and keep.s.pairs[1] == 1 and keep.s.pairs[4] == nil and keep.s.pairs[2] == 1)
+end
+
 -- presentation layer: a screen flash stamped on round 1's clock must not cover round 2 (V.now restarts each
 -- round; the stale stamp gave a negative age and an alpha far past 255, a full-screen white or grey band)
 do

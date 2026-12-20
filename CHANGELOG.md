@@ -5,6 +5,32 @@ with `-beta.N` pre-releases. While the project is BETA (0.x), any release may ch
 
 ## [Unreleased]
 
+## [0.10.0-beta.3] - 2026-12-19
+
+Upgrade release for the 0.9.0-beta.1 full game (install it over beta.1, beta.2, 0.10.0-beta.1 or 0.10.0-beta.2). Clash Watch
+PICK fields exactly the fighters you pick, and a new setup screen lets you orchestrate the match: who faces who, mix-ups and
+the lineup.
+
+### Fixed
+- **CLASH WATCH PICK added fighters you did not pick.** A 2 vs 2 pick was filled up to 6 a side with lore matches. PICK now
+  fields exactly the fighters picked; filling short sides is an option on the setup screen (TEAMS: FILL TO 6).
+- **README cover and social preview showed 0.10.0-beta.1.** They show the current version.
+
+### Added
+- **Clash Watch setup screen** after PICK's select screen: TEAMS (as picked, or fill to 6), MATCHUPS, LINEUP and, for set
+  pairs, who faces who (each fighter of side 1 against a fighter of side 2 you choose). Up/down chooses, left/right changes,
+  START (or back) starts the fight. The choice is kept for the session and the one-press CLASH WATCH 6V6 uses it too.
+- **Matchups.** MIX-UP (default): every turn each fighter goes for a fresh foe, the one it has faced least, not last turn's,
+  and not one already swarmed, so a 2 vs 2 is no longer the same two duels. ROTATE: the pairs shift one place every turn.
+  SET PAIRS: your pairs hold every turn while both stand; a fighter whose foe is down, or who has no pair, mixes it up.
+  BY STYLE: the earlier behaviour (canon rivals first, then each persona's own aim).
+- **Lineup.** BY ROLE (the tactical formation) or AS PICKED: first pick nearest the centre, in pick order, whatever the fight
+  does.
+- **Up to 6 a side on PICK's select screen** with the TURNS team mode (SIMUL stays at the engine's 4 a side).
+- `clash_check.py --pick-flow`: arms CLASH WATCH PICK, hands launchFight a 2 vs 2 pick, plays a scripted setup screen and the
+  fight, and checks the 2v2 is exact and the set pairs hold every turn. Test aids `WOO_CLASH_SETUP`, `WOO_CLASH_SETUP_KEYS`
+  and `WOO_CLASH_SETUP_SHOTS`.
+
 ## [0.10.0-beta.2] - 2026-12-19
 
 Upgrade release for the 0.9.0-beta.1 full game (install it over beta.1, beta.2 or 0.10.0-beta.1). Clash Watch fixes: no flicker,

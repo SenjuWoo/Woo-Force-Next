@@ -21,18 +21,36 @@ scenes are `external/mods/woo_clash.lua`; the overlay (letterbox, captions, coin
   - **CLASH WATCH 6V6**: one press. Two lore-matched teams of 6 are picked for you (a canon set from one
     series, against its rivals or a second set; random each time) and the fight starts at once on a random
     stage, one round, then back to the menu.
-  - **CLASH WATCH PICK**: Watch mode's select screen. Pick any team mode and fighters; a side with fewer
-    than 6 is filled with the best lore matches (canon partners first, then lore group, then series). Two
+  - **CLASH WATCH PICK**: Watch mode's select screen, then the setup screen (below). Pick any team mode and
+    fighters (TURNS picks up to 6 a side, SIMUL up to 4); the fight fields exactly the fighters picked. Two
     single fighters stay a 1 vs 1 duel.
   With motifs that draw the menu as one picture per item (this pack's Jump Force motif), both entries show
   the WATCH picture with a CLASH WATCH card drawn over the WATCH tile (6 VS 6 or PICK YOUR TEAMS). With a
   text motif they read CLASH WATCH 6V6 and CLASH WATCH PICK. The motif files are not edited; the entries are
   added to the loaded menu at start-up.
+- Setup screen (after PICK's select screen; the choice is kept for the session and CLASH WATCH 6V6 uses
+  it too). Up/down chooses a row, left/right changes it, START or back starts the fight.
+  - **TEAMS**: AS PICKED (default), or FILL TO 6: a side with fewer than 6 gets the best lore matches
+    (canon partners first, then lore group, then series).
+  - **MATCHUPS**: who each fighter goes for, decided at the start of every turn.
+    - MIX-UP (default): a fresh foe every turn: the one this fighter has faced least, never last turn's foe
+      when another stands, and spread out so one fighter is not swarmed; a canon rival weighs a little more.
+    - ROTATE: the lineups shift one place every turn (turn 1: slot 1 meets slot 1, turn 2: slot 1 meets
+      slot 2, ...), so every pairing comes round.
+    - SET PAIRS: your pairs, one row per side 1 fighter (who faces who). They hold every turn while both
+      stand; a fighter whose foe is down, or who has no pair, mixes it up.
+    - BY STYLE: each fighter by its own style: a canon rival 80% of the time, else its persona's aim (the
+      weakest, the strongest or the most broken foe).
+  - **LINEUP**: BY ROLE (the tactical formation below) or AS PICKED (first pick nearest the centre, in
+    pick order, whatever the fight does).
+  Whatever the mode, an attacker whose target has not acted yet this turn meets it in a clash.
 - Command line: `-woo.clash 1` turns the director on for every match; `-woo.seed N` makes the fight
   reproducible. `run_match.py --clash --seed N` passes both.
 - Lua: setting the global `WOO_CLASH_FORCE = true` from a module (or `WOO_CLASH_SEED = N`) does the same.
   With the director on, `WOO_CLASH_TEAMS = {{defs}, {defs}}` fields exact teams of up to 6 and
   `WOO_CLASH_AUTO = {size = n, seed = s}` fields lore teams (command-line launches).
+  `WOO_CLASH_SETUP = {match = 'mixup'|'rotate'|'pairs'|'style', lineup = 'role'|'order', fill = bool,
+  pairs = {[1] = 2, ...}}` sets the setup without the screen (pairs by pick slot: side 1 slot to side 2 slot).
 - Watching one: `python woo/tools/clash_check.py --show [--size 6] [--seed N]` runs one seeded lore-team
   fight in a normal window with sound at normal speed and prints the teams it launched.
 
@@ -92,7 +110,8 @@ the follow-up step are **designed**.
 1. **Opening** (designed). Both sides walk into a tactical formation (below). Resonance banners
    (the strongest three per side, with a caption line from the character's sidecar), rival call-outs, or a
    plain CLASH WATCH card.
-2. **Turn** (extracted: speed rolled in a range each turn; designed: targets committed at the turn start).
+2. **Turn** (extracted: speed rolled in a range each turn; designed: targets committed at the turn start,
+   by the setup's MATCHUPS).
    The wide shot: everyone walks to their formation place for this turn, each fighter's speed die and target
    name riding over its head as it moves, the
    turn strip (up to 6 fighters) with the order. Panic and sudden death are announced here. A fighter whose
@@ -120,7 +139,8 @@ the follow-up step are **designed**.
 
 ### Formation (designed)
 
-Each turn a side recomputes its line from who its fighters are and how the fight is going:
+Each turn a side recomputes its line from who its fighters are and how the fight is going (LINEUP BY ROLE;
+AS PICKED keeps the pick order and only the spacing below applies):
 
 - **Role** sets how far forward a fighter stands: rushdown and berserker lead, brawler and warrior next,
   effortless and trickster in the middle, tacticians and zoners at the back. A kit that is mostly ranged
@@ -317,7 +337,8 @@ director phase explains them; the cause is not identified. A fail-open error is 
   (including placeholder names), replay determinism, a balance Monte Carlo (tier upsets 12-48%, mirror
   40-60%, persona bounds, resonance at 2v2 to 6v6, a tier-up team at 4v4 and 6v6 wins 55-97%), pacing bounds
   from 1v1 to 6v6, a 2v2 and a canon 6v6 scenario (banners, follow-ups every round, fated clashes), and the
-  lore team picker and fill (seeded, one lore key per match, partners first).
+  lore team picker and fill (seeded, one lore key per match, partners first), and the match setup (each
+  matchup mode over several turns, the lineup orders, the setup screen's rows, keys and wrap-around).
 - In-engine self-test: the director runs the same self-test once per session and logs
   `CLASH SELFTEST PASS (n checks)` or `CLASH SELFTEST FAIL ...`. `-woo.clashtest 1` runs it at load.
 - `python woo/tools/clash_check.py --quick` (five 1v1 cases: derived kit, fallback kit, explicit kit, a
@@ -327,7 +348,9 @@ director phase explains them; the cause is not identified. A fail-open error is 
   `--menu` (screenshots of the main menu with CLASH WATCH 6V6, CLASH WATCH PICK and WATCH selected, under
   the motif set in `save/config.ini`, copied unchanged next to a small select list so it boots in seconds,
   and what each entry arms), `--menu-flow` (picks CLASH WATCH 6V6 the way the menu loop does and plays the
-  6v6 to its result), `--menu-full` (the menu check with the player's whole roster, a slow boot), `--shots`
+  6v6 to its result), `--pick-flow` (arms CLASH WATCH PICK, hands launchFight a 2 vs 2 pick, plays a scripted
+  setup screen with SET PAIRS 1>2 2>1 and the lineup AS PICKED, and checks the fight is exactly 2v2 and the
+  pairs hold on every turn while all four stand), `--menu-full` (the menu check with the player's whole roster, a slow boot), `--shots`
   (frames of every team run and one contact sheet per run in `artifacts/clash/`), `--json`. At most two
   engines run at once. It checks the match result, no `CLASH ERROR`, the self-test,
   the release line (round over, watchdog count, bounded length) and the expected scene types, and exits
@@ -340,7 +363,9 @@ director phase explains them; the cause is not identified. A fail-open error is 
   players 1-8 while any stands, so its attached fighters outlive them and the hold happens every run;
   `WOO_CLASH_POSLOG = n` logs every fighter's world x, state, facing, control and walk target every n ticks;
   `WOO_CLASH_FILM = {from = t0, to = t1, every = n}` saves a frame every n ticks (motion review);
-  `WOO_CLASH_ZOOMLOG = true` logs the camera framing numbers. This
+  `WOO_CLASH_ZOOMLOG = true` logs the camera framing numbers; `WOO_CLASH_SETUP_KEYS = {'down', 'right', ...}`
+  plays the setup screen (one action every 8 frames, then back) and `WOO_CLASH_SETUP_SHOTS = {frames}`
+  screenshots it. This
   proves the watchdog cut and the fail-open hand-back (the match
   then fails in `run_match.py` on the `CLASH ERROR` line, by design; `--fault` reads the engine's own result).
 

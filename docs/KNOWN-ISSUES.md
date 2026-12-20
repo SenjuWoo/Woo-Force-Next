@@ -1,4 +1,4 @@
-# Known issues (source 0.10.0-beta.2)
+# Known issues (source 0.10.0-beta.3)
 
 This is a BETA. These are the problems the author knows about; there will be others.
 
