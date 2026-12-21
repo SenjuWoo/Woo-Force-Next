@@ -22,15 +22,18 @@ scenes are `external/mods/woo_clash.lua`; the live battlefield is `external/mods
   - **CLASH WATCH 6V6**: one press. Two lore-matched teams of 6 are picked for you (a canon set from one
     series, against its rivals or a second set; random each time) and the fight starts at once on a random
     stage, one round, then back to the menu.
-  - **CLASH WATCH PICK**: Watch mode's select screen, then the setup screen (below). Pick any team mode and
-    fighters (TURNS picks up to 6 a side, SIMUL up to 4); the fight fields exactly the fighters picked. Two
-    single fighters stay a 1 vs 1 duel.
+  - **CLASH WATCH PICK**: Watch mode's select screen, then the setup screen (below). The select screen asks
+    only the TEAM SIZE of each side (left/right, 1 to 6, side 2 after side 1 has picked); there is no SINGLE /
+    SIMUL / TURNS / TAG choice, since LIVE or TURNS is the setup screen's BATTLE row. The fight fields exactly
+    the fighters picked (fighters 5 and 6 of a side join as attached characters). Two single fighters stay a
+    1 vs 1 duel.
   With motifs that draw the menu as one picture per item (this pack's Jump Force motif), both entries show
   the WATCH picture with a CLASH WATCH card drawn over the WATCH tile (6 VS 6 or PICK YOUR TEAMS). With a
   text motif they read CLASH WATCH 6V6 and CLASH WATCH PICK. The motif files are not edited; the entries are
   added to the loaded menu at start-up.
 - Setup screen (after PICK's select screen; the choice is kept for the session and CLASH WATCH 6V6 uses
-  it too). Up/down chooses a row, left/right changes it, START or back starts the fight.
+  it too). Up/down chooses a row, left/right changes it, confirm or back starts the fight from any row (the
+  cursor opens on BATTLE: one confirm press starts a LIVE battle with the last setup).
   - **BATTLE**: LIVE (default, everyone fights at once) or TURNS (staged turn-based clashes).
   - **TEAMS**: AS PICKED (default), or FILL TO 6: a side with fewer than 6 gets the best lore matches
     (canon partners first, then lore group, then series).
@@ -415,7 +418,9 @@ director phase explains them; the cause is not identified. A fail-open error is 
   `--menu` (screenshots of the main menu with CLASH WATCH 6V6, CLASH WATCH PICK and WATCH selected, under
   the motif set in `save/config.ini`, copied unchanged next to a small select list so it boots in seconds,
   and what each entry arms), `--menu-flow` (picks CLASH WATCH 6V6 the way the menu loop does and plays the
-  6v6 to its result), `--pick-flow` (arms CLASH WATCH PICK, hands launchFight a 2 vs 2 pick, plays a scripted
+  6v6 to its result), `--select-flow` (CLASH WATCH PICK through the real select screen, driven by the
+  screen's own keys: team menu SIZE only, side 1 stops at 6, side 2 takes 3, nine picks, one confirm on the
+  setup screen starts a LIVE 6v3 played to its result), `--pick-flow` (arms CLASH WATCH PICK, hands launchFight a 2 vs 2 pick, plays a scripted
   setup screen with SET PAIRS 1>2 2>1 and the lineup AS PICKED, and checks the fight is exactly 2v2 and the
   pairs hold while all four stand; it runs LIVE, so the duels must stay P1 vs P4 and P3 vs P2), `--live` (a 2v2 over two rounds,
   a 4v4 and a 6v6 played live: duels formed and switched, real knock-outs, an attached fighter's knock-out in the

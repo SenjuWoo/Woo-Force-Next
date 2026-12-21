@@ -1,9 +1,9 @@
 <div align="center">
 
-![Woo Force Next: a magenta crosshair mark beside the tagline 'An AI brain for Ikemen GO that makes AI-vs-AI anime fights worth watching', marked BETA 0.11.0-beta.1, with the chips 6 power tiers, 8 personas, finisher discipline and 996 fighters](docs/presentation/hero.png)
+![Woo Force Next: a magenta crosshair mark beside the tagline 'An AI brain for Ikemen GO that makes AI-vs-AI anime fights worth watching', marked BETA 0.11.0-beta.2, with the chips 6 power tiers, 8 personas, finisher discipline and 996 fighters](docs/presentation/hero.png)
 
 <img src="https://img.shields.io/badge/status-BETA-e23d2b?labelColor=140b07" alt="Status: BETA">
-<img src="https://img.shields.io/badge/version-0.11.0--beta.1-ff7a18?labelColor=140b07" alt="Source version 0.11.0-beta.1">
+<img src="https://img.shields.io/badge/version-0.11.0--beta.2-ff7a18?labelColor=140b07" alt="Source version 0.11.0-beta.2">
 <img src="https://img.shields.io/badge/roster-996%20characters-53d7ff?labelColor=140b07" alt="996 characters">
 <img src="https://img.shields.io/badge/engine-Ikemen%20GO%20v1.0.0-8f9aa6?labelColor=140b07" alt="Ikemen GO v1.0.0">
 <img src="https://img.shields.io/badge/platform-Windows-8f9aa6?labelColor=140b07" alt="Windows">
@@ -15,7 +15,7 @@
 </div>
 
 > [!WARNING]
-> **This is BETA software. The current brain and tools are 0.11.0-beta.1, installed over the 0.9.0-beta.1 full-game download.** It is unfinished and has known bugs.
+> **This is BETA software. The current brain and tools are 0.11.0-beta.2, installed over the 0.9.0-beta.1 full-game download.** It is unfinished and has known bugs.
 > Fights, balance and file formats will change between betas without notice. The roster is a first cut (see below).
 > Please read [what BETA means here](#beta-what-that-means-here) before you try it, and report what you see.
 
@@ -71,15 +71,15 @@ other, canon partners team up, and nothing looks broken.
 
 ## Download the game (BETA)
 
-The [0.11.0-beta.1 upgrade](../../releases/tag/v0.11.0-beta.1) carries Clash Watch, morale, team resonance and the record between fighters, and carries every 0.9.0-beta.2 fix. It contains the brain, the Clash Watch modules, the bridge and the complete Python toolkit; it preserves player settings, character profiles and learned data. A current source checkout already includes it. See [CHANGELOG.md](CHANGELOG.md).
+The [0.11.0-beta.2 upgrade](../../releases/tag/v0.11.0-beta.2) carries Clash Watch, morale, team resonance and the record between fighters, and carries every 0.9.0-beta.2 fix. It contains the brain, the Clash Watch modules, the bridge and the complete Python toolkit; it preserves player settings, character profiles and learned data. A current source checkout already includes it. See [CHANGELOG.md](CHANGELOG.md).
 
 The playable game is a **pre-release** made of 23 ZIP parts (39.7 GiB to download, about 58 GiB once extracted): **[download 0.9.0-beta.1](../../releases/tag/v0.9.0-beta.1)**.
 
 1. Make an empty folder (not inside Program Files).
 2. Download **every** `Woo-Force-Next-Game-0.9.0-beta.1-partNN.zip` and extract them all into that folder, in any order, merging folders.
 3. Optional: check the files against `SHA256SUMS.txt`.
-4. Download `Woo-Force-Next-Upgrade-0.11.0-beta.1.zip` from the [0.11.0-beta.1 release](../../releases/tag/v0.11.0-beta.1). Close the game, back up your existing brain/bridge/tool files, then extract the upgrade into the same game folder and replace those files. Do not extract it into a second nested folder. Verify its checksum against that release's `SHA256SUMS.txt`.
-5. Run `Ikemen_GO.exe` and pick **Watch mode** (AI vs AI), **Clash Watch** (the cinematic mode), or any other mode. The brain log should identify `0.11.0-beta.1`.
+4. Download `Woo-Force-Next-Upgrade-0.11.0-beta.2.zip` from the [0.11.0-beta.2 release](../../releases/tag/v0.11.0-beta.2). Close the game, back up your existing brain/bridge/tool files, then extract the upgrade into the same game folder and replace those files. Do not extract it into a second nested folder. Verify its checksum against that release's `SHA256SUMS.txt`.
+5. Run `Ikemen_GO.exe` and pick **Watch mode** (AI vs AI), **Clash Watch** (the cinematic mode), or any other mode. The brain log should identify `0.11.0-beta.2`.
 
 Already have the full beta.1 game? Download only the upgrade. It contains no characters, engine, saves, configuration, roster profiles or learned data. The development tools optionally need Python and `pip install -r woo/tools/requirements.txt` (in a source checkout the same file is `requirements.txt` at the root); playing needs no Python. To recover only the missing batch CSV from existing profiles, run `python woo/tools/roster_analyzer.py --summary-only`.
 
@@ -91,7 +91,7 @@ One Punch Man, Saint Seiya, Fairy Tail, My Hero Academia and more; the list with
 
 ### Already have an Ikemen GO install?
 
-You can add just the brain to it: `Woo-Force-Next-Brain-0.9.0-beta.1.zip` from the beta.1 release, then the 0.11.0-beta.1 upgrade ZIP over it
+You can add just the brain to it: `Woo-Force-Next-Brain-0.9.0-beta.1.zip` from the beta.1 release, then the 0.11.0-beta.2 upgrade ZIP over it
 (the brain kit alone is the 0.9 brain, without Clash Watch), or the files in this repository. Manual, Windows,
 and untested outside the author's setup: [docs/INSTALL.md](docs/INSTALL.md).
 
@@ -118,7 +118,7 @@ something that runs from a bare clone. Python 3.14 with Pillow 13 and NumPy 2: `
 | One test match with the brain, in a throw-away sandbox | `python woo/tools/run_match.py --p1 <a.def> --p2 <b.def> [--rounds N] [--speed N] [--woo off]` |
 | Supers only start when the enemy is hurt | `python woo/tools/finisher_check.py --n 14` (`--team 2 --n 8` for 2v2) |
 | How often Watch-mode rounds stall | `python woo/tools/stall_ab.py --n 20 --seed 11 --modes on` |
-| Clash Watch on the real engine: duels, 2v2, 4v4, 6v6, live battles, the menu entries, error recovery | `python woo/tools/clash_check.py --quick` (`--teams`, `--live`, `--menu`, `--menu-flow`, `--pick-flow`, `--fault`; `--shots` saves a contact sheet) |
+| Clash Watch on the real engine: duels, 2v2, 4v4, 6v6, live battles, the menu entries, the PICK select screen, error recovery | `python woo/tools/clash_check.py --quick` (`--teams`, `--live`, `--menu`, `--menu-flow`, `--pick-flow`, `--select-flow`, `--fault`; `--shots` saves a contact sheet) |
 | Watch a Clash Watch fight in a normal window with sound | `python woo/tools/clash_check.py --show --size 6 [--seed N]` |
 | Who beats whom across power tiers (round win rate by tier gap, Elo) | `python woo/tools/ladder.py --matches 60 --jobs 5` |
 | Brain against each character's own AI | `python woo/tools/ab_test.py` |

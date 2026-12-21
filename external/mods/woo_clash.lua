@@ -2199,11 +2199,39 @@ local function addMenuEntry()
 	main.t_itemname.clashpick = function(t, item)
 		D.armed, D.pick = true, true
 		local r = main.t_itemname.watch(t, item)
-		-- TURNS on the select screen picks up to 6 a side (the director fields fighters 5 and 6 as attached
-		-- characters); SIMUL stays at the engine's limit of 4
-		if type(main.numTurns) == 'table' then main.numTurns[2] = max(main.numTurns[2] or 4, TEAM_MAX) end
+		-- the select screen asks only how many fighters a side gets, 1 to 6 (the engine's team mode is the
+		-- director's business: LIVE or TURNS is the setup screen's BATTLE row; fighters 5 and 6 join as
+		-- attached characters). The engine counts the picks with its TURNS size, which can go to 6.
+		main.numTurns = {1, TEAM_MAX}
 		return r
 	end
+	-- CLASH WATCH PICK's team menu: one item, SIZE with the 1-6 size icons, instead of SINGLE / SIMUL /
+	-- TURNS / TAG (a choice the setup screen makes again after the picks)
+	local titles = {}
+	local function setTitles(side, text)
+		local tm = motif.select_info and motif.select_info['p' .. side] and motif.select_info['p' .. side].teammenu
+		if type(tm) ~= 'table' then return end
+		for _, k in ipairs({'selftitle', 'enemytitle'}) do
+			local ti = tm[k]
+			if type(ti) == 'table' and ti.TextSpriteData then
+				titles[side .. k] = titles[side .. k] or ti.text or ''
+				pcall(textImgSetText, ti.TextSpriteData, text or titles[side .. k])
+			end
+		end
+	end
+	hook.add('start.selectScreen.teamMenu', 'woo_clash', function(side, t)
+		if not (D.armed and D.pick and gameMode() == 'watch') then
+			setTitles(side, nil) -- every other mode keeps the motif's own title
+			return
+		end
+		for i = #t, 1, -1 do table.remove(t, i) end
+		t[1] = {itemname = 'turns', displayname = 'SIZE', mode = 2}
+		main.numTurns = {1, TEAM_MAX}
+		start.p[side].numTurns = clamp(start.p[side].numTurns or 2, 1, TEAM_MAX)
+		setTitles(side, 'TEAM SIZE')
+		if side == 2 then log(string.format('pick: team menu SIZE 1-%d (sizes %d and %d)', TEAM_MAX,
+			start.p[1].numTurns or 0, start.p[2].numTurns or 0)) end
+	end)
 	hook.add('main.t_itemname', 'woo_clash', function(t, item)
 		local k = type(t) == 'table' and type(t[item]) == 'table' and t[item].itemname or nil
 		D.armed = k == 'clashwatch' or k == 'clashpick'

@@ -1027,9 +1027,11 @@ function R.setupInput(st, act)
 		st.cur = (st.cur - 2) % #st.rows + 1
 	elseif act == 'down' then
 		st.cur = st.cur % #st.rows + 1
-	elseif act == 'back' or (act == 'ok' and row.id == 'start') then
+	elseif act == 'back' or act == 'ok' then
+		-- confirm starts the fight from any row: the cursor opens on BATTLE, and a confirm press there used to
+		-- flip LIVE to TURNS (players press it to get going)
 		st.done = true
-	elseif act == 'left' or act == 'right' or act == 'ok' then
+	elseif act == 'left' or act == 'right' then
 		local d = act == 'left' and -1 or 1
 		if row.id == 'battle' then
 			st.s.battle = cycle(R.BATTLES, st.s.battle, d)

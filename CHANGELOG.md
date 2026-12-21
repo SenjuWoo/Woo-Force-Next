@@ -5,6 +5,25 @@ with `-beta.N` pre-releases. While the project is BETA (0.x), any release may ch
 
 ## [Unreleased]
 
+## [0.11.0-beta.2] - 2026-12-20
+
+Upgrade release for the 0.9.0-beta.1 full game (install it over 0.11.0-beta.1, any 0.10.0 beta, 0.9.0-beta.2 or beta.1).
+CLASH WATCH PICK picks teams of any size up to 6 without asking for a team mode, and its setup screen starts the fight as
+set.
+
+### Fixed
+- **Clash Watch PICK fell back to TURNS when you pressed confirm.** The setup screen opens on the BATTLE row, and the
+  confirm button there switched LIVE to TURNS instead of starting, so the fight played as staged turns. Confirm (or back)
+  now starts the fight from any row; left/right change a row.
+- **Clash Watch PICK asked for a team mode before the picks** (SINGLE, SIMUL, TURNS, TAG), then again on the setup
+  screen, and SIMUL stopped at 4 a side. The select screen now asks only TEAM SIZE: one SIZE item, left/right from 1 to
+  6 for each side (side 2 is asked after side 1 has picked). LIVE or TURNS is the setup screen's BATTLE row.
+
+### Added
+- `clash_check.py --select-flow`: CLASH WATCH PICK through the real select screen, driven by the screen's own keys: the
+  team menu offers only SIZE, side 1 presses + until it stops at 6, side 2 takes 3, nine fighters are picked, one
+  confirm on the setup screen starts a LIVE 6v3 battle that is played to its result.
+
 ## [0.11.0-beta.1] - 2026-12-19
 
 Upgrade release for the 0.9.0-beta.1 full game (install it over beta.1, beta.2 or any 0.10.0 beta). Clash Watch becomes a

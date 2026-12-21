@@ -444,7 +444,7 @@ function V.setupDraw(st, R, now)
 	local _, _, hint = R.setupText(st, st.rows[st.cur])
 	if st.rows[st.cur].id == 'pair' then hint = 'fighters left without a pair mix it up' end
 	if hint then V.text('suHint', 18, hint, 640, 648, C.cyan, 235, 1, 0) end
-	V.text('suKeys', 15, 'UP / DOWN  choose     LEFT / RIGHT  change     CONFIRM  on START     BACK  start as set', 640, 690, C.grey, 220, 1, 0)
+	V.text('suKeys', 15, 'UP / DOWN  choose     LEFT / RIGHT  change     CONFIRM or BACK  start the fight', 640, 690, C.grey, 220, 1, 0)
 end
 
 function V.draw(now)
